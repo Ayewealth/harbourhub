@@ -2,6 +2,8 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -11,7 +13,9 @@ from apps.commerce.models import (
 from apps.commerce.serializers import CartItemCreateSerializer, QuoteRequestCreateSerializer
 from apps.commerce.services.orders import transition
 from apps.commerce.services.payments import finalize_payment
-from apps.commerce.services.refunds import finalize_refund
+from apps.commerce.services.refunds import (
+    finalize_refund, handle_payment_failure_after_charge,
+)
 from apps.commerce.tasks import reconcile_pending_payments_task
 from apps.commerce.webhooks import PaystackWebhookView
 from apps.listings.filters import ListingFilter
@@ -19,7 +23,15 @@ from apps.listings.inventory import (
     decrement_stock, restore_order_stock, restore_stock, validate_quantity,
 )
 from apps.listings.models import Listing
-from tests.factories import ListingFactory, OrderFactory, OrderItemFactory, PaymentFactory
+from apps.notifications.models import Notification
+from tests.factories import (
+    CartItemFactory, ListingFactory, OrderFactory, OrderItemFactory,
+    PaymentFactory, UserFactory,
+)
+
+# Django 4.2 exposes this as a TestCase classmethod rather than the standalone
+# django.test.utils helper available in newer versions.
+capture_on_commit_callbacks = TestCase.captureOnCommitCallbacks
 
 
 @pytest.mark.django_db
@@ -307,3 +319,158 @@ def test_cart_create_rejects_insufficient_stock():
 
     assert not serializer.is_valid()
     assert "insufficient_stock" in str(serializer.errors)
+
+
+def _late_failure_payment():
+    admin = UserFactory(is_staff=True, is_active=True)
+    order = OrderFactory(status=Order.Status.PENDING_PAYMENT)
+    session = order.checkout_session
+    session.status = CheckoutSession.Status.EXPIRED
+    session.save(update_fields=["status"])
+    payment = PaymentFactory(
+        checkout_session=session,
+        buyer=session.buyer,
+        amount=order.total_amount,
+    )
+    return payment, order, admin
+
+
+@pytest.mark.django_db
+def test_late_failure_gateway_failure_records_attempt_and_notifies_admin():
+    payment, order, admin = _late_failure_payment()
+
+    with patch(
+        "apps.commerce.services.refunds.initiate_refund", return_value=None
+    ) as gateway, capture_on_commit_callbacks(execute=True):
+        assert handle_payment_failure_after_charge(payment, "stock vanished") is True
+
+    refund = Refund.objects.get(payment=payment)
+    payment.refresh_from_db()
+    order.refresh_from_db()
+    notification = Notification.objects.get(
+        recipient=admin, notification_type="payment_failed"
+    )
+
+    assert gateway.call_count == 1
+    assert refund.status == Refund.Status.FAILED
+    assert refund.gateway_response["gateway_call_attempted"] is True
+    assert refund.gateway_response["error"]
+    assert payment.status == Payment.Status.FAILED
+    assert payment.gateway_response["settlement_failure_reason"] == "stock vanished"
+    assert payment.gateway_response["refund_reference"] == refund.reference
+    assert order.status == Order.Status.CANCELLED
+    assert "refund request was recorded" in notification.message
+    assert "must be verified" in notification.message
+    assert "already been refunded" not in notification.message
+
+
+@pytest.mark.django_db
+def test_late_failure_gateway_success_adopts_reference_and_updates_payment():
+    payment, order, admin = _late_failure_payment()
+    gateway_data = {
+        "status": "success",
+        "reference": "RF-GATEWAY-1",
+        "message": "Refund queued",
+    }
+
+    with patch(
+        "apps.commerce.services.refunds.initiate_refund",
+        return_value=gateway_data,
+    ) as gateway, capture_on_commit_callbacks(execute=True):
+        assert handle_payment_failure_after_charge(payment, "closed session") is True
+
+    refund = Refund.objects.get(payment=payment)
+    payment.refresh_from_db()
+    order.refresh_from_db()
+
+    assert gateway.call_args.args == (payment.reference,)
+    assert gateway.call_args.kwargs == {
+        "amount_kobo": int(payment.amount * 100),
+        "reason": "closed session",
+    }
+    assert refund.status == Refund.Status.PENDING
+    assert refund.reference == "RF-GATEWAY-1"
+    assert refund.gateway_response["gateway_call_attempted"] is True
+    assert refund.gateway_response["reference"] == "RF-GATEWAY-1"
+    assert payment.status == Payment.Status.FAILED
+    assert payment.gateway_response["refund_reference"] == "RF-GATEWAY-1"
+    assert order.status == Order.Status.CANCELLED
+    assert Notification.objects.filter(
+        recipient=admin, notification_type="payment_failed"
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_late_failure_gateway_reference_collision_keeps_local_reference():
+    payment, order, admin = _late_failure_payment()
+    other_payment = PaymentFactory()
+    Refund.objects.create(
+        payment=other_payment,
+        amount=other_payment.amount,
+        currency=other_payment.currency,
+        reason="Other refund",
+        reference="RF-GATEWAY-1",
+    )
+    gateway_data = {"status": "success", "reference": "RF-GATEWAY-1"}
+
+    with patch(
+        "apps.commerce.services.refunds.initiate_refund",
+        return_value=gateway_data,
+    ), capture_on_commit_callbacks(execute=True):
+        handle_payment_failure_after_charge(payment, "duplicate gateway reference")
+
+    refund = Refund.objects.get(payment=payment)
+    payment.refresh_from_db()
+    order.refresh_from_db()
+
+    assert refund.reference.startswith("RF-")
+    assert refund.reference != "RF-GATEWAY-1"
+    assert refund.gateway_response["reference"] == "RF-GATEWAY-1"
+    assert payment.gateway_response["refund_reference"] == refund.reference
+    assert order.status == Order.Status.CANCELLED
+    assert Notification.objects.filter(
+        recipient=admin, notification_type="payment_failed"
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_late_failure_duplicate_callback_is_idempotent():
+    payment, order, admin = _late_failure_payment()
+
+    with patch(
+        "apps.commerce.services.refunds.initiate_refund",
+        return_value={"status": "success", "reference": "RF-ONCE"},
+    ) as gateway, capture_on_commit_callbacks(execute=True):
+        assert handle_payment_failure_after_charge(payment, "stock vanished") is True
+        assert handle_payment_failure_after_charge(payment, "stock vanished") is True
+
+    assert Refund.objects.filter(payment=payment).count() == 1
+    assert gateway.call_count == 1
+    payment.refresh_from_db()
+    order.refresh_from_db()
+    assert payment.status == Payment.Status.FAILED
+    assert order.status == Order.Status.CANCELLED
+    assert Notification.objects.filter(
+        recipient=admin, notification_type="payment_failed"
+    ).count() == 1
+
+
+@pytest.mark.django_db
+def test_cart_patch_persists_normalized_quantity_from_validator(auth_client):
+    listing = ListingFactory(available_quantity=10)
+    item = CartItemFactory(listing=listing, quantity=1)
+    client = auth_client(item.cart.buyer)
+
+    # The distinctive return value proves the view persists the validator's
+    # normalized result, which a DB-truncating float like 2.9 would otherwise mask.
+    with patch("apps.listings.inventory.validate_quantity", return_value=7) as validator:
+        response = client.patch(
+            reverse("cart-item-detail", args=[item.pk]),
+            {"quantity": 2.9},
+            format="json",
+        )
+
+    assert response.status_code == 200
+    validator.assert_called_once_with(listing, 2.9, CartItem.PurchaseType.BUY)
+    item.refresh_from_db()
+    assert item.quantity == 7

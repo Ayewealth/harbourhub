@@ -1272,8 +1272,9 @@ class CartItemDetailView(APIView):
                 item.delete()
                 return Response({'message': 'Item removed from cart.'})
             from apps.listings.inventory import validate_quantity
-            validate_quantity(item.listing, quantity, item.purchase_type)
-            item.quantity = quantity
+            item.quantity = validate_quantity(
+                item.listing, quantity, item.purchase_type
+            )
 
         if duration_days is not None:
             item.duration_days = duration_days

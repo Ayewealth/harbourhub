@@ -138,29 +138,121 @@ def finalize_refund(refund: Refund, payload: dict | None = None):
     return refund
 
 
+def _mark_deferred_refund_failed(refund_id, error):
+    """Record an attempted-but-failed gateway refund without retrying it."""
+    with transaction.atomic():
+        refund = Refund.objects.select_for_update().filter(pk=refund_id).first()
+        if refund is None or refund.status != Refund.Status.PENDING:
+            return
+        refund.status = Refund.Status.FAILED
+        refund.gateway_response = {
+            **(refund.gateway_response or {}),
+            "status": "failed",
+            "error": error,
+            "gateway_call_attempted": True,
+        }
+        refund.save(update_fields=["status", "gateway_response"])
+
+
+def _attempt_deferred_refund(refund_id, payment_id, reason):
+    """Call Paystack after commit; the persisted Refund is the recovery signal."""
+    try:
+        with transaction.atomic():
+            refund = Refund.objects.select_for_update().get(pk=refund_id)
+            payment = Payment.objects.select_for_update().only("reference").get(
+                pk=payment_id
+            )
+            if (
+                refund.status != Refund.Status.PENDING
+                or refund.gateway_response.get("gateway_call_attempted")
+            ):
+                return
+            refund.gateway_response = {
+                **(refund.gateway_response or {}),
+                "gateway_call_attempted": True,
+            }
+            refund.save(update_fields=["gateway_response"])
+            payment_reference = payment.reference
+            amount_kobo = int(refund.amount * 100)
+    except Refund.DoesNotExist:
+        logger.error("Refund %s no longer exists; skipping gateway call", refund_id)
+        return
+    except Exception:
+        logger.exception(
+            "Could not record refund gateway attempt for refund %s", refund_id
+        )
+        return
+
+    try:
+        data = initiate_refund(
+            payment_reference,
+            amount_kobo=amount_kobo,
+            reason=reason,
+        )
+    except Exception as exc:
+        logger.exception("Refund gateway call failed for refund %s", refund_id)
+        _mark_deferred_refund_failed(refund_id, f"{type(exc).__name__}: {exc}")
+        return
+
+    if data is None:
+        message = "The payment gateway rejected the refund request."
+        logger.error("Refund gateway call failed for refund %s: %s", refund_id, message)
+        _mark_deferred_refund_failed(refund_id, message)
+        return
+
+    with transaction.atomic():
+        refund = Refund.objects.select_for_update().get(pk=refund_id)
+        if refund.status != Refund.Status.PENDING:
+            return
+        response = {
+            **(refund.gateway_response or {}),
+            **data,
+            "gateway_call_attempted": True,
+        }
+        gateway_reference = str(data.get("reference") or "").strip()
+        if gateway_reference and not Refund.objects.filter(
+            reference=gateway_reference
+        ).exclude(pk=refund.pk).exists():
+            refund.reference = gateway_reference
+        refund.gateway_response = response
+        refund.save(update_fields=["reference", "gateway_response"])
+
+        payment = Payment.objects.select_for_update().get(pk=payment_id)
+        payment.gateway_response = {
+            **(payment.gateway_response or {}),
+            "refund_reference": refund.reference,
+        }
+        payment.save(update_fields=["gateway_response"])
+
+
 @transaction.atomic
 def handle_payment_failure_after_charge(payment, reason):
-    """Refund and cancel orders when settlement fails after a gateway charge."""
+    """Record a refund locally, then request it only after the DB commits."""
     from apps.commerce.services.orders import transition
     from apps.notifications.utils import _admin_recipients, create_notification
 
-    # finalize_payment() is atomic, so an exception rolls the row back to
-    # PENDING. Restore SUCCESS first so request_refund() (which rejects
-    # non-success payments) can run, then mark FAILED after the refund.
     payment = Payment.objects.select_for_update().get(pk=payment.pk)
-    if payment.status == Payment.Status.PENDING:
-        payment.status = Payment.Status.SUCCESS
-        payment.paid_at = timezone.now()
-    payment.gateway_response = {
-        **(payment.gateway_response or {}),
-        "settlement_failure_reason": reason,
-    }
-    payment.save(update_fields=["status", "paid_at", "gateway_response"])
+    if payment.refunds.exists():
+        return True
 
-    refund = request_refund(payment, payment.amount, reason, actor=None)
+    refund = Refund.objects.create(
+        payment=payment,
+        amount=money(payment.amount),
+        currency=payment.currency,
+        reason=reason,
+        status=Refund.Status.PENDING,
+        reference=f"RF-{uuid.uuid4().hex[:12].upper()}",
+        gateway_response={
+            "status": "pending",
+            "gateway_call_attempted": False,
+        },
+        requested_by=None,
+    )
+
     payment.status = Payment.Status.FAILED
     payment.gateway_response = {
         **(payment.gateway_response or {}),
+        "settlement_failure_reason": reason,
         "refund_reference": refund.reference,
     }
     payment.save(update_fields=["status", "gateway_response"])
@@ -182,11 +274,16 @@ def handle_payment_failure_after_charge(payment, reason):
             title="Payment failed after charge",
             message=(
                 f"Payment {payment.reference} could not settle: {reason}. "
-                "The buyer has been refunded and the order was cancelled."
+                f"A refund request was recorded (reference {refund.reference}) "
+                "and must be verified with the gateway; the order was cancelled."
             ),
             priority="high",
             action_url="/admin/payments",
             related_object_type="payment",
             related_object_id=payment.id,
         )
+
+    transaction.on_commit(
+        lambda: _attempt_deferred_refund(refund.pk, payment.pk, reason)
+    )
     return True
