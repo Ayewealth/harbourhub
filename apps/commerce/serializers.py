@@ -355,6 +355,7 @@ class OrderSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
     ]
 
     order_id = serializers.IntegerField(source="id", read_only=True)
+    checkout_session_id = serializers.IntegerField(read_only=True, allow_null=True)
     activities = OrderActivitySerializer(many=True, read_only=True)
     order_items = OrderItemSerializer(source='items', many=True, read_only=True)
     store_name = serializers.CharField(source="store.name", read_only=True)
@@ -367,6 +368,7 @@ class OrderSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
             "id",
             "order_id",
             "order_number",
+            "checkout_session_id",
             "buyer",
             "seller",
             "store",
@@ -395,8 +397,8 @@ class OrderSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = (
-            "id", "order_id", "order_number", "commission_rate",
-            "commission_amount", "created_at", "updated_at",
+            "id", "order_id", "order_number", "checkout_session_id",
+            "commission_rate", "commission_amount", "created_at", "updated_at",
         )
 
 
@@ -877,6 +879,9 @@ class AdminOrderTrackingSerializer(OrderTrackingDetailSerializer):
 
 class OrderListTrackingSummarySerializer(serializers.ModelSerializer):
     order_id = serializers.IntegerField(source="id", read_only=True)
+    id = serializers.IntegerField(read_only=True)
+    checkout_session_id = serializers.IntegerField(read_only=True, allow_null=True)
+    purchase_type = serializers.SerializerMethodField()
     listing_title = serializers.SerializerMethodField()
     seller_name = serializers.CharField(source="store.name", default="")
     buyer_name = serializers.CharField(source="buyer.full_name", default="")
@@ -889,6 +894,9 @@ class OrderListTrackingSummarySerializer(serializers.ModelSerializer):
         model = Order
         fields = (
             "order_id",
+            "id",
+            "checkout_session_id",
+            "purchase_type",
             "order_number",
             "listing_title",
             "seller_name",
@@ -904,6 +912,11 @@ class OrderListTrackingSummarySerializer(serializers.ModelSerializer):
             "delivery_carrier",
             "carrier",
         )
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_purchase_type(self, obj):
+        item = next(iter(obj.items.all()), None)
+        return item.purchase_type if item else None
 
     @extend_schema_field(serializers.CharField())
     def get_listing_title(self, obj):

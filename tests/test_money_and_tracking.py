@@ -189,7 +189,7 @@ def test_buyer_confirms_receipt_from_item_dispatched(auth_client):
     client = auth_client(order.buyer)
 
     response = client.post(
-        reverse("order-confirm-receipt", kwargs={"pk": order.pk}),
+        reverse("order-confirm-receipt", args=[order.pk]),
         {},
         format="json",
     )
@@ -211,7 +211,7 @@ def test_buyer_confirms_receipt_from_in_transit(auth_client):
     client = auth_client(order.buyer)
 
     response = client.post(
-        reverse("order-confirm-receipt", kwargs={"pk": order.pk}),
+        reverse("order-confirm-receipt", args=[order.pk]),
         {},
         format="json",
     )
@@ -227,7 +227,7 @@ def test_buyer_confirms_receipt_for_rental_stops_at_delivered(auth_client):
     client = auth_client(order.buyer)
 
     response = client.post(
-        reverse("order-confirm-receipt", kwargs={"pk": order.pk}),
+        reverse("order-confirm-receipt", args=[order.pk]),
         {},
         format="json",
     )
@@ -245,7 +245,7 @@ def test_buyer_cannot_confirm_receipt_before_dispatch(auth_client):
     client = auth_client(order.buyer)
 
     response = client.post(
-        reverse("order-confirm-receipt", kwargs={"pk": order.pk}),
+        reverse("order-confirm-receipt", args=[order.pk]),
         {},
         format="json",
     )
@@ -260,7 +260,7 @@ def test_seller_cannot_confirm_receipt(auth_client):
     client = auth_client(order.seller)
 
     response = client.post(
-        reverse("order-confirm-receipt", kwargs={"pk": order.pk}),
+        reverse("order-confirm-receipt", args=[order.pk]),
         {},
         format="json",
     )

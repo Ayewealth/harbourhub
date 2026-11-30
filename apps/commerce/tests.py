@@ -50,7 +50,7 @@ class OrderInvoicePDFTests(APITestCase):
         )
 
         # URL for download
-        self.url = reverse("order-invoice-pdf", kwargs={"pk": self.order.pk})
+        self.url = reverse("order-invoice-pdf", args=[self.order.pk])
 
     def test_anonymous_user_cannot_download_invoice(self):
         """Anonymous users must receive 401 Unauthorized."""
@@ -94,7 +94,7 @@ class OrderInvoicePDFTests(APITestCase):
     def test_not_found_order(self):
         """Downloading an invoice for a non-existent order must return 404."""
         self.client.force_authenticate(user=self.buyer)
-        url = reverse("order-invoice-pdf", kwargs={"pk": 999999})
+        url = reverse("order-invoice-pdf", args=[999999])
         response = self.client.get(url)
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 

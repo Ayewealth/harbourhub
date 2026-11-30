@@ -122,6 +122,19 @@ def _parse_expected_date(raw):
     return parsed, None
 
 
+def resolve_order(pk_or_num, user, queryset=None):
+    """Resolve an order by numeric id or order_number for the given user."""
+    from django.db.models import Q
+
+    base = queryset if queryset is not None else Order.objects.all()
+    visible = base.filter(
+        Q(buyer=user) | Q(seller=user) | Q(store__user=user)
+    ).distinct()
+    if str(pk_or_num).isdigit():
+        return get_object_or_404(visible, pk=int(pk_or_num))
+    return get_object_or_404(visible, order_number=str(pk_or_num))
+
+
 def validate_tracking_fields(data):
     """Validate the seller-editable delivery fields without changing anything."""
     if not hasattr(data, "keys"):
@@ -601,14 +614,45 @@ class OrderDetailView(generics.RetrieveAPIView):
             Q(buyer=user) | Q(seller=user)
         ).select_related("buyer", "seller", "store")
 
+    def get_object(self):
+        return resolve_order(
+            self.kwargs["pk_or_num"], self.request.user, self.get_queryset()
+        )
+
     @extend_schema(operation_id="commerce_orders_cancel_action_post", request=None, responses={200: inline_serializer(name='OrderCancelResponse', fields={'message': serializers.CharField()})})
-    def post(self, request, pk=None):
+    def post(self, request, pk_or_num=None):
         """Cancel an unpaid order, or request a refund for a paid one."""
         order = self.get_object()
         if request.user not in (order.buyer, order.seller):
             return Response({'error': 'Permission denied'}, status=403)
 
         if order.status in (Order.Status.DRAFT, Order.Status.PENDING_PAYMENT):
+            if order.status == Order.Status.PENDING_PAYMENT and order.checkout_session_id:
+                from apps.commerce.models import CheckoutSession
+
+                session = order.checkout_session
+                if session.status == CheckoutSession.Status.PENDING:
+                    with transaction.atomic():
+                        siblings = list(
+                            session.orders.select_for_update().filter(
+                                status=Order.Status.PENDING_PAYMENT
+                            )
+                        )
+                        for sibling in siblings:
+                            transition(
+                                sibling,
+                                "order_cancelled",
+                                actor=request.user,
+                                reason=(request.data.get("reason") or "").strip(),
+                                message="Order cancelled because another item in the checkout was cancelled.",
+                            )
+                            notify_order_cancelled(sibling, cancelled_by=request.user)
+                        session.status = CheckoutSession.Status.CANCELLED
+                        session.cancelled_at = timezone.now()
+                        session.save(update_fields=["status", "cancelled_at"])
+                    return Response({
+                        'message': 'Order and checkout session cancelled successfully',
+                    })
             try:
                 transition(
                     order,
@@ -709,8 +753,10 @@ class OrderExtendRentalView(APIView):
 
     permission_classes = [permissions.IsAuthenticated]
 
-    def post(self, request, pk):
-        order = get_object_or_404(Order, pk=pk, buyer=request.user)
+    def post(self, request, pk_or_num):
+        order = resolve_order(
+            pk_or_num, request.user, Order.objects.filter(buyer=request.user)
+        )
         item = order.items.order_by("id").first()
         if item is None:
             return Response({"error": "Order has no item."}, status=400)
@@ -774,9 +820,9 @@ class OrderItemExtendRentalView(APIView):
             ),
         },
     )
-    def post(self, request, pk, item_id):
-        order = get_object_or_404(
-            Order.objects.filter(buyer=request.user), pk=pk
+    def post(self, request, pk_or_num, item_id):
+        order = resolve_order(
+            pk_or_num, request.user, Order.objects.filter(buyer=request.user)
         )
         item = get_object_or_404(
             OrderItem.objects.filter(
@@ -932,14 +978,13 @@ class OrderActivityListView(generics.ListAPIView):
     def get_queryset(self):
         if getattr(self, 'swagger_fake_view', False):
             return OrderActivity.objects.none()
-        order_id = self.kwargs['pk']
         user = self.request.user
         queryset = Order.objects.filter(
             Q(buyer=user) | Q(seller=user) | Q(store__user=user)
         )
         if getattr(user, 'is_admin_user', False) or user.is_staff:
             queryset = Order.objects.all()
-        order = get_object_or_404(queryset.distinct(), pk=order_id)
+        order = resolve_order(self.kwargs["pk_or_num"], self.request.user, queryset)
         return OrderActivity.objects.filter(
             order=order
         ).select_related("order").order_by('-created_at')
@@ -965,8 +1010,10 @@ class OrderMarkShippedView(APIView):
             400: inline_serializer(name='OrderMarkShippedError', fields={'error': serializers.CharField()})
         }
     )
-    def post(self, request, pk):
-        order = get_object_or_404(Order, pk=pk, seller=request.user)
+    def post(self, request, pk_or_num):
+        order = resolve_order(
+            pk_or_num, request.user, Order.objects.filter(seller=request.user)
+        )
 
         carrier = (request.data.get("carrier") or "").strip()
         tracking_id = (request.data.get("tracking_id") or "").strip()
@@ -1039,8 +1086,8 @@ class OrderConfirmReceiptView(APIView):
             ),
         },
     )
-    def post(self, request, pk):
-        order = get_object_or_404(Order, pk=pk)
+    def post(self, request, pk_or_num):
+        order = resolve_order(pk_or_num, request.user)
         if order.buyer_id != request.user.id:
             raise exceptions.PermissionDenied(
                 "Only the buyer can confirm receipt of this order."
@@ -1250,6 +1297,7 @@ class CartItemDetailView(APIView):
             name="CheckoutResponse",
             fields={
                 "message": serializers.CharField(),
+                "checkout_session_id": serializers.IntegerField(allow_null=True),
                 "orders": serializers.ListField(
                     child=inline_serializer(
                         name="CheckoutOrder",
@@ -1515,6 +1563,7 @@ class CheckoutView(APIView):
         return Response(
             {
                 "message": f"{len(orders_created)} order(s) created.",
+                "checkout_session_id": checkout_session.id,
                 "orders": [
                     {
                         "order_id": o.id,
@@ -1542,15 +1591,49 @@ class RetryPaymentView(APIView):
     @extend_schema(
         summary="Retry Payment for an existing checkout session",
         request=None,
-        responses={200: inline_serializer(name='RetryPaymentResponse', fields={'authorization_url': serializers.URLField()})}
+        responses={
+            200: inline_serializer(name='RetryPaymentResponse', fields={
+                'authorization_url': serializers.URLField(),
+            }),
+            400: inline_serializer(name='RetryPaymentError', fields={
+                'error': serializers.CharField(),
+                'code': serializers.CharField(required=False),
+                'amount': serializers.CharField(required=False),
+                'limit': serializers.CharField(required=False),
+                'currency': serializers.CharField(required=False),
+            }),
+            502: inline_serializer(name='RetryPaymentUnavailable', fields={
+                'error': serializers.CharField(),
+            }),
+        }
     )
     def post(self, request, session_id):
         from apps.commerce.models import CheckoutSession, Payment
-        session = get_object_or_404(CheckoutSession, id=session_id, buyer=request.user)
-        payment = get_object_or_404(Payment, checkout_session=session, buyer=request.user)
-        
+
+        session = get_object_or_404(
+            CheckoutSession, id=session_id, buyer=request.user
+        )
+        if session.status in (
+            CheckoutSession.Status.PAID,
+            CheckoutSession.Status.CANCELLED,
+            CheckoutSession.Status.EXPIRED,
+        ):
+            return Response(
+                {"error": "This checkout session can no longer be retried."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        payment = get_object_or_404(
+            Payment, checkout_session=session, buyer=request.user
+        )
         if payment.status == Payment.Status.SUCCESS:
-            return Response({"message": "Payment already successful"}, status=status.HTTP_400_BAD_REQUEST)
+            session.status = CheckoutSession.Status.PAID
+            session.paid_at = payment.paid_at or timezone.now()
+            session.save(update_fields=["status", "paid_at"])
+            return Response(
+                {"error": "Payment already successful."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         limit_kobo = max_transaction_kobo()
         if (Decimal(limit_kobo) / Decimal("100")) < session.total_amount:
@@ -1591,7 +1674,14 @@ class RetryPaymentView(APIView):
         payment.authorization_url = paystack_data.get('authorization_url', '')
         payment.paystack_access_code = paystack_data.get('access_code', '')
         payment.gateway_response = paystack_data
-        payment.save(update_fields=['reference', 'authorization_url', 'paystack_access_code', 'gateway_response'])
+        payment.status = Payment.Status.PENDING
+        payment.save(update_fields=[
+            "reference",
+            "authorization_url",
+            "paystack_access_code",
+            "gateway_response",
+            "status",
+        ])
 
         return Response({"authorization_url": payment.authorization_url})
 
@@ -1603,45 +1693,74 @@ class PaymentVerifyView(APIView):
 
     @extend_schema(
         responses={
-            200: inline_serializer(name='PaymentVerifyResponse', fields={'status': serializers.CharField(), 'message': serializers.CharField(), 'checkout_session_id': serializers.IntegerField(required=False)}),
-            503: inline_serializer(name='PaymentVerifyUnavailable', fields={'status': serializers.CharField(), 'message': serializers.CharField()})
+            200: inline_serializer(name='PaymentVerifyResponse', fields={
+                "status": serializers.CharField(),
+                "message": serializers.CharField(),
+                "checkout_session_id": serializers.IntegerField(allow_null=True),
+            }),
+            404: inline_serializer(name='PaymentVerifyNotFound', fields={
+                "status": serializers.CharField(),
+                "message": serializers.CharField(),
+                "checkout_session_id": serializers.IntegerField(allow_null=True),
+            }),
+            503: inline_serializer(name='PaymentVerifyUnavailable', fields={
+                "status": serializers.CharField(),
+                "message": serializers.CharField(),
+                "checkout_session_id": serializers.IntegerField(allow_null=True),
+            }),
         }
     )
     def get(self, request, reference):
-        payment = get_object_or_404(
-            Payment, reference=reference, buyer=request.user)
+        payment = Payment.objects.filter(
+            reference=reference, buyer=request.user
+        ).first()
+        if payment is None:
+            return Response(
+                {
+                    "status": "error",
+                    "message": "Payment not found.",
+                    "checkout_session_id": None,
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        session_id = payment.checkout_session_id
 
         if payment.status == Payment.Status.SUCCESS:
             return Response({
-                'status': 'success',
-                'message': 'Payment confirmed.',
-                'checkout_session_id': payment.checkout_session_id,
+                "status": "success",
+                "message": "Payment confirmed.",
+                "checkout_session_id": session_id,
             })
         if payment.status in (Payment.Status.FAILED, Payment.Status.REFUNDED):
             return Response({
-                'status': 'failed',
-                'message': 'Payment was not completed.',
+                "status": "failed",
+                "message": "Payment was not completed.",
+                "checkout_session_id": session_id,
             })
 
         paystack_data = verify_transaction(reference)
         if paystack_data is None:
             return Response(
                 {
-                    'status': 'unknown',
-                    'message': 'Gateway unavailable. Try again shortly.',
+                    "status": "unknown",
+                    "message": "Gateway unavailable. Try again shortly.",
+                    "checkout_session_id": session_id,
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        if paystack_data.get('status') == 'success':
+        if paystack_data.get("status") == "success":
             return Response({
-                'status': 'pending_confirmation',
-                'message': 'Awaiting webhook confirmation.',
+                "status": "pending_confirmation",
+                "message": "Awaiting webhook confirmation.",
+                "checkout_session_id": session_id,
             })
 
         return Response({
-            'status': 'pending',
-            'message': 'Payment not completed.',
+            "status": "pending",
+            "message": "Payment not completed.",
+            "checkout_session_id": session_id,
         })
 
 
@@ -2065,10 +2184,9 @@ class OrderInvoicePDFView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(responses={200: OpenApiTypes.BINARY})
-    def get(self, request, pk, *args, **kwargs):
+    def get(self, request, pk_or_num, *args, **kwargs):
         import io
         from django.http import HttpResponse
-        from django.shortcuts import get_object_or_404
         from rest_framework.exceptions import PermissionDenied
         
         from reportlab.lib.pagesizes import letter
@@ -2077,7 +2195,7 @@ class OrderInvoicePDFView(APIView):
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib.units import inch
 
-        order = get_object_or_404(Order, pk=pk)
+        order = resolve_order(pk_or_num, request.user)
 
         # Access check: Buyer, Seller, or Admin
         if not (request.user == order.buyer or request.user == order.seller or request.user.is_staff or request.user.is_superuser):
