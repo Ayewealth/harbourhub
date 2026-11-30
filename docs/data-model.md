@@ -91,7 +91,7 @@ listings. New stores default to `is_active=True`, `is_published=False`, `is_veri
 
 | Model | Key fields | Purpose |
 |---|---|---|
-| `Listing` | `user`, `store` (NOT NULL), `category`, `listing_type`, `price`, `currency`, `status` | Marketplace item, rental, lease, or service. |
+| `Listing` | `user`, `store` (NOT NULL), `category`, `listing_type`, `price`, `currency`, `status`, `min_order_quantity`, `available_quantity` | Marketplace item, rental, lease, or service, with order minimum and optional finite stock. |
 | `ListingImage` | `listing`, `image`, `is_primary`, `sort_order` | Gallery. The first uploaded image becomes primary if none exists. |
 | `ListingDocument` | `listing`, `document`, `name` | Spec sheets and compliance attachments. |
 | `ListingView` | `listing`, `user` (nullable), `ip_address` | View counter source. |
@@ -101,14 +101,19 @@ listings. New stores default to `is_active=True`, `is_published=False`, `is_veri
 `published`, `paused`, `archived`, `flagged`, or `suspended`. A listing can only be checked out when
 `status=published`; publishing requires an active store.
 
+`Listing.min_order_quantity` defaults to `1` and the database enforces `>= 1`.
+`Listing.available_quantity` is nullable: `null` means unlimited stock, `0` means out of stock, and a
+non-negative integer is a finite ceiling for BUY orders. Rent/lease/hire never decrement stock and
+are not blocked by the stock ceiling. See [inventory rules](#3-invariants).
+
 ### commerce
 
 | Model | Key fields | Purpose |
 |---|---|---|
 | `QuoteRequest` | `listing`, `buyer`, `store`, `purchase_type`, `quantity`, `duration_days`, `adjustments`, `status` | Buyer asks for a price; vendor counters; buyer moves it to the cart. |
-| `CheckoutSession` | `buyer`, `total_amount`, `currency` | Groups every order created by one checkout and owns one payment. |
+| `CheckoutSession` | `buyer`, `total_amount`, `currency`, `status`, `expires_at`, `paid_at`, `cancelled_at` | Groups every order created by one checkout and owns one payment. Expires 30 minutes after creation. |
 | `Order` | `order_number` unique, `buyer`, `seller`, `store`, `checkout_session`, `subtotal`, `delivery_fee`, `commission_rate`, `commission_amount`, `total_amount`, `escrow_fee` (legacy), `status`, `tracking_id`, `delivery_carrier`, `expected_delivery_date`, `delivery_address`, `delivery_contact_name`, `delivery_contact_phone`, `delivered_at` | One vendor's order. One cart item produces one order. The seller may edit the delivery fields after dispatch. |
-| `OrderItem` | `order`, `listing`, `quote_request`, `purchase_type`, `unit_price`, `original_*`, `exchange_rate`, rental dates, `delivery_detail` | The priced line. |
+| `OrderItem` | `order`, `listing`, `quote_request`, `purchase_type`, `unit_price`, `original_*`, `exchange_rate`, rental dates, `delivery_detail`, `stock_decremented` | The priced line. `stock_decremented` records whether finite stock was taken for a paid BUY line. |
 | `OrderActivity` | `order`, `event_type`, `message` | Append-only timeline shown to buyer, seller, and staff. |
 | `Cart` | `buyer` (1:1) | One active cart per buyer. |
 | `CartItem` | `cart`, `listing`, `store`, `purchase_type`, `quantity`, `duration_days`, `delivery_detail`, `locked_subtotal` | A line before checkout. Unique on `(cart, listing, purchase_type)`. |
@@ -126,7 +131,7 @@ listings. New stores default to `is_active=True`, `is_published=False`, `is_veri
 | `VendorWallet` | `store` (1:1), `user` (1:1), `pending_balance`, `available_balance`, `total_withdrawn` | One wallet per store. |
 | `WalletTransaction` | `wallet`, `transaction_type`, `amount`, `reference_id` | Append-only wallet audit log. Amounts are denominated in `wallet.currency`; there is no per-row currency column. |
 | `BankAccount` | `user`, `store`, account fields, `is_default`, `is_verified` | Payout destination. |
-| `Payout` | `vendor`, `store`, `bank_account`, `amount`, `reference` unique, `status` | Vendor withdrawal request. |
+| `Payout` | `vendor`, `store`, `bank_account`, `amount`, `reference` unique, `status`, `receipt_url`, `settlement_reference`, `paid_by`, `paid_at` | Vendor withdrawal request. Manual settlement proof and audit fields are recorded when an admin marks it paid. |
 | `PayoutAllocation` | `payout`, `earning`, `amount` | FIFO link between a payout and the earnings it consumes. Unique on `(payout, earning)`. |
 
 ### notifications
@@ -212,7 +217,10 @@ These are the rules a migration, serializer, view, or task must not break.
     `total_withdrawn` and `paid_out_amount`. A failed transfer (`fail_payout`) is idempotent: it
     deletes the allocations and re-credits the wallet exactly once, whether the failure came from the
     task or from `transfer.failed`/`transfer.reversed`. Reversal after settlement also unwinds
-    `total_withdrawn` and `paid_out_amount`.
+    `total_withdrawn` and `paid_out_amount`. Automatic Paystack dispatch is opt-in via
+    `PAYOUT_DISPATCH_MODE=paystack`; the default `manual` mode still notifies finance but never
+    enqueues `process_payout_task`, so the payout stays `requested` until an admin supplies proof and
+    marks it paid.
 14. **Refunds reverse earnings, never the platform fee only.** `finalize_refund` reverses the earning
     proportionally, marks the payment `refunded`/`partially_refunded`, and cancels the order only on a
     full refund. Wallet balances may go negative on purpose when money was already withdrawn.
@@ -230,13 +238,45 @@ These are the rules a migration, serializer, view, or task must not break.
 18. **Notification delivery is ledgered per channel.** The `Notification` row is the in-app channel.
     Each external channel gets a `NotificationDelivery` row (`queued` → `sent`/`failed`), and an
     opt-out writes `skipped` with `error="Recipient opted out."` instead of dropping the event.
-    Transactional in-app and email are always on.
+    Transactional in-app and email are always on. `NotificationPreference` is the authoritative
+    source for product email: `send_pref_email` skips a non-transactional email when the recipient's
+    `MARKETING` preference has `email=False`; with no preference row the send proceeds. Security
+    emails (OTP, password reset, account security) pass `security=True` and ignore the preference.
+    The signed one-click link from `GET /notifications/unsubscribe/?token=...` sets only
+    `marketing.email=False`; it does not touch other channels or categories.
 19. **Ids are the API keys.** Integer `id` is used for lookups. `order_number`, `reference`, and slugs
     are display values unless an endpoint explicitly accepts them.
 20. **Deletion is protected where money or history depends on it.** `Order.buyer`/`seller`,
     `Order.store`, `Refund.payment`, `RentalExtension.order_item`, and `Payout.store` use `PROTECT`.
     `VendorEarning.order` cascades with the order; `Payment.checkout_session` cascades with the
     session.
+21. **A checkout session is atomic and short-lived.** One `CheckoutSession` groups all orders from
+    one checkout and owns the single `Payment`. Cancelling any unpaid sibling inside a session
+    cancels the whole session and every `pending_payment` order in it. New sessions get
+    `expires_at = created_at + 30 minutes`; the `expire_checkout_sessions_task` Celery beat task
+    marks stale sessions `expired` and cancels their pending orders. Migration `0017` backfilled
+    `expires_at` and expired only pending sessions whose computed deadline had passed; already-paid
+    sessions were preserved. A `paid`, `cancelled`, or `expired` session cannot be retried.
+22. **Stock moves only for paid BUY lines.** `validate_quantity` enforces the MoQ for every purchase
+    type and the finite stock ceiling for BUY. `decrement_stock` and `restore_stock` lock the
+    `Listing` row and are no-ops when `available_quantity is null`. Stock is decremented only when
+    payment is finalized, for `purchase_type=buy` items with finite stock, and `OrderItem.stock_decremented`
+    is set on those lines. Cancellation/refund calls `restore_order_stock`, which restores each
+    decremented line exactly once and clears the flag.
+23. **Tracking summaries read the first `OrderItem`.** `OrderListTrackingSummarySerializer` derives
+    `purchase_type`, `listing_title`, `quantity`, and related display fields from the order's first
+    `OrderItem`. Mixed-purchase orders are not represented by that summary; the detail endpoint
+    exposes all `order_items`.
+24. **Manual payout settlement requires proof.** With the shipped default
+    `PAYOUT_DISPATCH_MODE=manual`, a request debits the wallet, writes the audit rows, notifies
+    finance, and leaves the payout `requested`. `POST /admin-panel/payments/payouts/<id>/mark-paid/`
+    requires `settlement_reference` and `receipt_url`, records `paid_by` and `paid_at`, and is
+    idempotent under concurrent requests. `settle_payout` records the same proof fields for the
+    opt-in `paystack` mode.
+25. **Order routes accept an id or an `order_number`.** Detail, cancel, activity, ship,
+    confirm-receipt, rental extension, invoice, and tracking routes use `{pk_or_num}`; a numeric
+    segment resolves as the primary key and any other non-empty segment resolves as an exact
+    `order_number`. Invalid values return `404`.
 
 ---
 
@@ -273,6 +313,19 @@ not only when the seller marks it. `buyer_confirm_receipt` records `delivered_at
 
 `order_cancelled` is only allowed from `draft`/`pending_payment`. A paid order is cancelled through
 the refund flow, which sets `cancelled` directly after the gateway confirms a full refund.
+
+### CheckoutSession
+
+```
+pending ──payment confirmed──► paid
+pending ──sibling/pending-order cancel──► cancelled
+pending ──30-minute expiry task──► expired
+```
+
+`expires_at` is set at creation (`created_at + 30 minutes`). `paid_at` and `cancelled_at` are set by
+the matching transition. A `paid`, `cancelled`, or `expired` session cannot be retried; the retry
+endpoint returns `400 {"error": "This checkout session can no longer be retried."}`. The periodic
+expiry task is registered by migration `0018` via DB Celery beat.
 
 ### Payment
 
@@ -358,6 +411,11 @@ crediting again. A paid payout reversed by the gateway is unwound rather than
 left `paid`, because the vendor did not keep the money. `fail_payout` re-credits
 the wallet, removes allocations, and writes one `refund` wallet transaction.
 
+In the default `manual` mode no Paystack transfer is created, so the payout stays `requested` until
+an admin marks it paid with `settlement_reference` and `receipt_url`; that path sets `paid_by`,
+`paid_at`, and `paid`. Unfreezing in manual mode also leaves it `requested` and re-notifies finance
+instead of dispatching a task.
+
 ### WebhookEvent
 
 ```
@@ -389,6 +447,8 @@ In-app delivery has no ledger row: the `Notification` row itself is the in-app r
 | `SavedItem (user, listing)` unique | `listings.SavedItem` |
 | `Cart.buyer` 1:1 | `commerce.Cart` |
 | `CartItem (cart, listing, purchase_type)` unique | `commerce.CartItem` |
+| `CheckoutSession.status`, `expires_at` indexed | `commerce.CheckoutSession` |
+| `Listing.min_order_quantity >= 1`, `available_quantity is null or >= 0` | `listings.Listing` |
 | `Order.order_number` unique | `commerce.Order` |
 | `Payment.reference` unique, `Payment.checkout_session` 1:1 | `commerce.Payment` |
 | `RentalExtension.payment` 1:1 | `commerce.RentalExtension` |
@@ -448,6 +508,11 @@ for compatibility but is always zero.
 | Refund request and finalisation | `apps/commerce/services/refunds.py` |
 | Rental extension application | `apps/commerce/services/rental.py` |
 | Checkout and one-order-per-item | `apps/commerce/views.py` (`CheckoutView`) |
+| Checkout session retry, expiry, id/order-number routing | `apps/commerce/views.py`, `apps/commerce/tasks.py`, migrations `0017`–`0018` |
+| MoQ validation, stock decrement/restore | `apps/listings/inventory.py`, `apps/commerce/services/payments.py` |
+| Payout dispatch mode and manual settlement proof | `apps/financials/services.py`, `apps/financials/views.py`, `apps/admin_panel/views.py` |
+| Owner-only webhook registration and rotation | `apps/admin_panel/webhook_permissions.py`, `apps/commerce/paystack.py` |
 | Webhook idempotency and dispatch | `apps/commerce/webhooks.py` |
+| Preference-based email and signed unsubscribe | `apps/notifications/email.py`, `apps/notifications/views.py` |
 | Notification channel fan-out and ledger | `apps/notifications/services.py`, `channels.py`, `tasks.py` |
 | Sample data invariants | `apps/core/management/commands/create_sample_data.py`, `tests/test_sample_data.py` |

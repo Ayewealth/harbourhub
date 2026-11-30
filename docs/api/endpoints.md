@@ -4,7 +4,7 @@
 >
 > Regenerate with `python manage.py spectacular --file schema.yml` then `python scripts/generate_api_reference.py`.
 
-**206 paths · 274 operations.**
+**208 paths · 276 operations.**
 
 `Auth` is `Public` when the operation needs no token; otherwise it names the required scheme (`Bearer JWT`). A token sent to a public read is only used where it changes the result (for example, a listing detail or search history).
 
@@ -17,11 +17,11 @@
 - [Cart, checkout, payments, orders, rentals, and disputes](#commerce) (45 operations)
 - [Quote requests](#quotes) (2 operations)
 - [Wallets, earnings, bank accounts, and payouts](#financials) (17 operations)
-- [Notifications and channel preferences](#notifications) (12 operations)
+- [Notifications and channel preferences](#notifications) (13 operations)
 - [Conversations and messages](#messages) (8 operations)
 - [Listing inquiries](#inquiries) (10 operations)
 - [Listing and store reviews](#reviews) (12 operations)
-- [Staff dashboard](#admin-panel) (51 operations)
+- [Staff dashboard](#admin-panel) (52 operations)
 - [Analytics and exports](#analytics) (8 operations)
 - [Compliance documents](#compliance) (7 operations)
 - [Support tickets](#support) (6 operations)
@@ -158,7 +158,7 @@
 | PATCH | `/commerce/cart/items/{item_id}/` | `commerce_cart_item_update` | Update cart item quantity or duration. | Bearer JWT | `PatchedCartItemUpdateRequestRequest` | 200 | — |
 | DELETE | `/commerce/cart/items/{item_id}/` | `commerce_cart_item_remove` | Remove specific item from cart. | Bearer JWT | — | 200 | — |
 | POST | `/commerce/checkout/` | `commerce_checkout_create` | Checkout and create order(s) | Bearer JWT | `CheckoutRequestRequest` | 201 | — |
-| POST | `/commerce/checkout/session/{session_id}/retry/` | `commerce_checkout_session_retry_create` | Retry Payment for an existing checkout session | Bearer JWT | — | 200 | — |
+| POST | `/commerce/checkout/session/{session_id}/retry/` | `commerce_checkout_session_retry_create` | Retry Payment for an existing checkout session | Bearer JWT | — | 200 | 400, 502 |
 | GET | `/commerce/disputes/` | `commerce_disputes_list` | Buyers can open a dispute. All users can list their related disputes. | Bearer JWT | — | 200 | — |
 | POST | `/commerce/disputes/` | `commerce_disputes_create` | Buyers can open a dispute. All users can list their related disputes. | Bearer JWT | `DisputeRequest` | 201 | — |
 | GET | `/commerce/disputes/{id}/` | `commerce_disputes_retrieve` | — | Bearer JWT | — | 200 | — |
@@ -169,21 +169,21 @@
 | GET | `/commerce/orders/my-orders/` | `commerce_orders_my_orders_list` | Returns all orders placed by the authenticated buyer, with a lightweight tracking summary per order. | Bearer JWT | — | 200 | — |
 | GET | `/commerce/orders/recent-sales/` | `commerce_orders_recent_sales_list` | Returns recent paid or fulfilled orders for the vendor's store. Used for the vendor dashboard 'Recent Sales' widget. | Bearer JWT | — | 200 | — |
 | GET | `/commerce/orders/store-orders/` | `commerce_orders_store_orders_list` | Returns all orders where the purchased listing belongs to the authenticated user's store. | Bearer JWT | — | 200 | — |
-| GET | `/commerce/orders/{id}/` | `commerce_orders_retrieve` | — | Bearer JWT | — | 200 | — |
-| POST | `/commerce/orders/{id}/` | `commerce_orders_cancel_action_post` | Cancel an unpaid order, or request a refund for a paid one. | Bearer JWT | — | 200 | — |
-| GET | `/commerce/orders/{id}/activity/` | `commerce_orders_activity_list` | — | Bearer JWT | — | 200 | — |
-| GET | `/commerce/orders/{id}/cancel/` | `commerce_orders_cancel_retrieve` | Dedicated cancel route; shares the behaviour of ``OrderDetailView.post``. | Bearer JWT | — | 200 | — |
-| POST | `/commerce/orders/{id}/cancel/` | `commerce_order_cancel` | Cancel an unpaid order, or request a refund for a paid one. | Bearer JWT | — | 200 | — |
-| POST | `/commerce/orders/{id}/confirm-receipt/` | `commerce_orders_confirm_receipt_create` | Confirm receipt of an order | Bearer JWT | — | 200 | 400 |
-| POST | `/commerce/orders/{id}/extend-rental/` | `commerce_orders_extend_rental_create` | Legacy rental extension (per order) | Bearer JWT | — | — | 400 |
-| GET | `/commerce/orders/{id}/invoice/pdf/` | `commerce_orders_invoice_pdf_retrieve` | Generates and returns a beautifully-styled PDF invoice for a specific order. Access restricted to buyer, seller, or a... | Bearer JWT | — | 200 | — |
-| POST | `/commerce/orders/{id}/items/{item_id}/extend-rental/` | `commerce_orders_items_extend_rental_create` | Extend one rental item (paid) | Bearer JWT | `OrderItemExtendRentalRequestRequest` | 201 | 400, 502 |
-| POST | `/commerce/orders/{id}/ship/` | `commerce_orders_ship_create` | — | Bearer JWT | `OrderMarkShippedRequestRequest` | 200 | 400 |
+| GET | `/commerce/orders/{pk_or_num}/` | `commerce_orders_retrieve` | — | Bearer JWT | — | 200 | — |
+| POST | `/commerce/orders/{pk_or_num}/` | `commerce_orders_cancel_action_post` | Cancel an unpaid order, or request a refund for a paid one. | Bearer JWT | — | 200 | — |
+| GET | `/commerce/orders/{pk_or_num}/activity/` | `commerce_orders_activity_list` | — | Bearer JWT | — | 200 | — |
+| GET | `/commerce/orders/{pk_or_num}/cancel/` | `commerce_orders_cancel_retrieve` | Dedicated cancel route; shares the behaviour of ``OrderDetailView.post``. | Bearer JWT | — | 200 | — |
+| POST | `/commerce/orders/{pk_or_num}/cancel/` | `commerce_order_cancel` | Cancel an unpaid order, or request a refund for a paid one. | Bearer JWT | — | 200 | — |
+| POST | `/commerce/orders/{pk_or_num}/confirm-receipt/` | `commerce_orders_confirm_receipt_create` | Confirm receipt of an order | Bearer JWT | — | 200 | 400 |
+| POST | `/commerce/orders/{pk_or_num}/extend-rental/` | `commerce_orders_extend_rental_create` | Legacy rental extension (per order) | Bearer JWT | — | — | 400 |
+| GET | `/commerce/orders/{pk_or_num}/invoice/pdf/` | `commerce_orders_invoice_pdf_retrieve` | Generates and returns a beautifully-styled PDF invoice for a specific order. Access restricted to buyer, seller, or a... | Bearer JWT | — | 200 | — |
+| POST | `/commerce/orders/{pk_or_num}/items/{item_id}/extend-rental/` | `commerce_orders_items_extend_rental_create` | Extend one rental item (paid) | Bearer JWT | `OrderItemExtendRentalRequestRequest` | 201 | 400, 502 |
+| POST | `/commerce/orders/{pk_or_num}/ship/` | `commerce_orders_ship_create` | — | Bearer JWT | `OrderMarkShippedRequestRequest` | 200 | 400 |
 | GET | `/commerce/orders/{pk_or_num}/tracking/` | `commerce_orders_tracking_retrieve` | Returns the current status of the order plus the full chronological activity timeline. Accessible only to the buyer o... | Bearer JWT | — | 200 | — |
 | PUT | `/commerce/orders/{pk_or_num}/tracking/` | `commerce_orders_tracking_update` | Returns the current status of the order plus the full chronological activity timeline. Accessible only to the buyer o... | Bearer JWT | `OrderTrackingDetailRequest` | 200 | — |
 | PATCH | `/commerce/orders/{pk_or_num}/tracking/` | `commerce_orders_tracking_partial_update` | Returns the current status of the order plus the full chronological activity timeline. Accessible only to the buyer o... | Bearer JWT | `PatchedOrderTrackingDetailRequest` | 200 | — |
 | POST | `/commerce/orders/{pk_or_num}/tracking/update/` | `commerce_orders_tracking_update_create` | Allows the seller to advance the order status and append an OrderActivity event. | Bearer JWT | `OrderTrackingDetailRequest` | 201 | — |
-| GET | `/commerce/payment/verify/{reference}/` | `commerce_payment_verify_retrieve` | — | Bearer JWT | — | 200 | 503 |
+| GET | `/commerce/payment/verify/{reference}/` | `commerce_payment_verify_retrieve` | — | Bearer JWT | — | 200 | 404, 503 |
 | POST | `/commerce/payment/webhook/` | `commerce_payment_webhook_create` | Deprecated alias kept for existing Paystack dashboard configurations. | Public | — | 200 | 400, 401, 500 |
 | GET | `/commerce/quotes/` | `commerce_quotes_list` | List quote requests | Bearer JWT | — | 200 | — |
 | POST | `/commerce/quotes/` | `commerce_quotes_create` | Create quote request | Bearer JWT | `QuoteRequestCreateRequest` | 201 | — |
@@ -246,6 +246,7 @@
 | POST | `/notifications/push/subscriptions/` | `notifications_push_subscriptions_create` | — | Bearer JWT | `PushSubscriptionCreateRequest` | 201 | — |
 | DELETE | `/notifications/push/subscriptions/{id}/` | `notifications_push_subscriptions_destroy` | — | Bearer JWT | — | 204 | — |
 | POST | `/notifications/read-all/` | `notifications_read_all_create` | Mark all notifications as read. | Bearer JWT | — | 200 | — |
+| GET | `/notifications/unsubscribe/` | `notifications_unsubscribe_retrieve` | — | Bearer JWT | — | 200 | 400 |
 | DELETE | `/notifications/{id}/` | `notifications_destroy` | Delete a single notification. | Bearer JWT | — | 204 | 404 |
 | POST | `/notifications/{id}/read/` | `notifications_read_create` | Mark a single notification as read. | Bearer JWT | — | 200 | 404 |
 
@@ -336,7 +337,7 @@
 | GET | `/admin-panel/orders/{pk_or_num}/tracking/` | `admin_panel_orders_tracking_retrieve` | Admin-only order tracking detail view with escrow and dispute highlights. | Bearer JWT | — | 200 | — |
 | GET | `/admin-panel/payments/` | `admin_panel_payments_list` | Admin view of all payments/transactions. | Bearer JWT | — | 200 | — |
 | GET | `/admin-panel/payments/payouts/` | `admin_panel_payments_payouts_list` | Admin view of vendor payout requests and their outcomes. | Bearer JWT | — | 200 | — |
-| POST | `/admin-panel/payments/payouts/{id}/mark-paid/` | `admin_panel_payments_payouts_mark_paid_create` | Admin manually marks a payout as paid. | Bearer JWT | — | 200 | 400 |
+| POST | `/admin-panel/payments/payouts/{id}/mark-paid/` | `admin_panel_payments_payouts_mark_paid_create` | Admin manually marks a payout as paid. | Bearer JWT | `AdminMarkPayoutPaidRequest` | 200 | 400 |
 | GET | `/admin-panel/payments/stats/` | `admin_panel_payments_stats_retrieve` | Payment statistics for dashboard cards | Bearer JWT | — | 200 | — |
 | GET | `/admin-panel/reports/` | `admin_panel_reports_list` | List all reported content (admin only) | Bearer JWT | — | 200 | — |
 | POST | `/admin-panel/reports/` | `admin_panel_reports_create` | Report content | Bearer JWT | `ReportedContentCreateRequest` | 201 | — |
@@ -357,6 +358,7 @@
 | DELETE | `/admin-panel/verifications/{id}/` | `admin_panel_verifications_destroy` | Admin moderation for verification requests. | Bearer JWT | — | 204 | — |
 | POST | `/admin-panel/verifications/{id}/approve/` | `admin_panel_verifications_approve_create` | Approve verification request | Bearer JWT | `VerificationRequestRequest` | 200 | — |
 | POST | `/admin-panel/verifications/{id}/reject/` | `admin_panel_verifications_reject_create` | Reject verification request | Bearer JWT | `VerificationRequestRequest` | 200 | — |
+| POST | `/admin-panel/webhooks/paystack/register/` | `admin_panel_webhooks_paystack_register_create` | — | Bearer JWT | `WebhookRegistrationRequestRequest` | 201 | 400 |
 
 ## analytics
 
@@ -428,3 +430,68 @@
 |---|---|---|---|---|---|---|---|
 | GET | `/currency/rates/` | `currency_rates_retrieve` | Current exchange rates | Public | — | 200 | 400 |
 | GET | `/platform-config/` | `platform_config_retrieve` | Public platform configuration | Public | — | 200 | — |
+
+## Reliability behavior notes
+
+> Manual notes. The tables above are generated; `scripts/generate_api_reference.py` rewrites this
+> file on regeneration, so re-apply this section after regenerating from `schema.yml`.
+
+### Payouts and manual settlement
+
+- `POST /financials/payouts/` is manual-first. `PAYOUT_DISPATCH_MODE` accepts `manual` (default) or
+  `paystack`. In `manual` mode the request still validates the bank destination and available
+  balance, locks the wallet, FIFO-allocates released earnings, debits `available_balance`, writes a
+  `WalletTransaction`, and notifies finance — but it does **not** create a Paystack recipient/transfer
+  or enqueue `process_payout_task`. The new payout therefore stays `status=requested` until an admin
+  marks it paid. Only `PAYOUT_DISPATCH_MODE=paystack` restores automatic dispatch. Unfrozen payouts
+  follow the same rule: manual mode re-notifies finance, paystack mode requeues the task.
+- `POST /admin-panel/payments/payouts/{id}/mark-paid/` requires a JSON proof body:
+  `{"settlement_reference": "<bank reference>", "receipt_url": "https://.../proof"}`. Both fields
+  are mandatory; missing/invalid values return `400` with field errors. Allowed source statuses are
+  `requested`, `processing`, and `frozen`; `paid` returns `400 {"error": "Payout already marked as paid."}`,
+  `failed` returns `400 {"error": "Failed payouts must be re-requested."}`, and a payout without
+  allocations returns `400`. A successful call records `paid_by`, `paid_at`, `settlement_reference`,
+  and `receipt_url`, settles the payout, notifies the vendor, and writes an `AdminActionLog` entry;
+  a concurrent duplicate settlement returns the same `paid` error. Requires staff access with
+  `PAYMENTS_FINANCE` manage permission.
+- `POST /admin-panel/webhooks/paystack/register/` is **owner-only**: only a `SUPER_ADMIN` dashboard
+  owner may call it; other dashboard staff receive `403`. The body is
+  `{"url": "https://.../api/v1/commerce/webhooks/paystack/", "events": [...]}` (`events` optional).
+  It registers or rotates the Paystack webhook URL, returns `201` with the registered webhook, and
+  logs the action; gateway/validation errors return `400 {"error": "..."}`.
+
+### Subscriptions and delivery verification status
+
+- `GET /notifications/unsubscribe/?token=...` is a signed one-click link, used as the credential in
+  place of a login; no account permission is required (the generated schema still lists JWT auth
+  because DRF's default authentication classes are active). A valid token sets only the recipient's
+  `marketing.email=False` in `NotificationPreference` and returns an HTML confirmation (`200`).
+  An invalid, expired, or unknown token returns `400 {"error": "Invalid or expired unsubscribe link."}`.
+  Product email honors `NotificationPreference`; transactional/account-security email is always sent.
+- **Production delivery is not verified.** Real-world email, push, SMS, and staff-webhook delivery
+  remain unverified until the owner confirms them. Browser push, Termii SMS, successful real Google
+  token login, live over-limit checkout, live MoQ/stock behavior, and real Paystack
+  transfer/refund/reversed webhooks are likewise unverified in production. Do not treat passing
+  automated tests as proof of live delivery.
+
+### Checkout, verification, and order lookup
+
+- Every verification response carries `checkout_session_id` (integer or `null`): `GET /commerce/payment/verify/{reference}/`
+  success, failed/refunded, pending, gateway-success-awaiting-webhook, gateway-unavailable `503`,
+  and unknown-reference `404`. Order detail/list, `my-orders`, and `store-orders` also expose it
+  through the shared serializers.
+- Order routes use `{pk_or_num}` in their paths: detail, cancel, activity, ship, confirm-receipt,
+  rental extension (order and item), invoice PDF, and tracking. A numeric segment resolves by `id`;
+  any other non-empty segment resolves by exact `order_number`. An unresolved value returns `404`.
+  Literal routes (`my-orders`, `store-orders`, `recent-sales`, etc.) are registered before the
+  dynamic routes.
+- Retrying a `paid`, `cancelled`, or `expired` checkout session returns
+  `400 {"error": "This checkout session can no longer be retried."}`; an already-successful payment
+  returns `400 {"error": "Payment already successful."}`. These errors use `error`, never `message`.
+  The structured gateway-limit response keeps its own `error`/`code` payload.
+- Listing stock filters on `GET /listings/`: `available_quantity_min` (`available_quantity >= n`),
+  `min_order_quantity_max` (`min_order_quantity <= n`), and `in_stock=true|false` (`true` matches
+  unlimited or `available_quantity > 0`; `false` matches `available_quantity=0`). Inventory errors
+  use a top-level `error`, `code`, `min_order_quantity`, `available_quantity`, and
+  `requested_quantity` body.
+

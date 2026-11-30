@@ -43,6 +43,7 @@ paths:
           - listing_featured
           - listing_published
           - listing_removed
+          - payout_marked_paid
           - payout_restored
           - report_submitted
           - roles_matrix_updated
@@ -52,6 +53,7 @@ paths:
           - user_verified
           - verification_approved
           - verification_rejected
+          - webhook_registered
         description: |-
           * `content_reviewed` - Content Reviewed
           * `content_resolved` - Content Resolved
@@ -73,6 +75,8 @@ paths:
           * `verification_approved` - Verification Approved
           * `verification_rejected` - Verification Rejected
           * `payout_restored` - Payout Funds Restored
+          * `payout_marked_paid` - Payout Marked Paid
+          * `webhook_registered` - Webhook Registered
       - in: query
         name: admin_user
         schema:
@@ -1048,6 +1052,18 @@ paths:
         required: true
       tags:
       - admin-panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminMarkPayoutPaidRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AdminMarkPayoutPaidRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AdminMarkPayoutPaidRequest'
+        required: true
       security:
       - jwtAuth: []
       responses:
@@ -1715,6 +1731,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VerificationRequest'
+          description: ''
+  /admin-panel/webhooks/paystack/register/:
+    post:
+      operationId: admin_panel_webhooks_paystack_register_create
+      tags:
+      - admin-panel
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookRegistrationRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/WebhookRegistrationRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/WebhookRegistrationRequestRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookRegistrationResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookRegistrationError'
           description: ''
   /analytics/:
     get:
@@ -3301,6 +3349,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/RetryPaymentResponse'
           description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetryPaymentError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetryPaymentUnavailable'
+          description: ''
   /commerce/disputes/:
     get:
       operationId: commerce_disputes_list
@@ -3551,6 +3611,293 @@ paths:
               schema:
                 $ref: '#/components/schemas/OrderCreate'
           description: ''
+  /commerce/orders/{pk_or_num}/:
+    get:
+      operationId: commerce_orders_retrieve
+      parameters:
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      tags:
+      - commerce
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+          description: ''
+    post:
+      operationId: commerce_orders_cancel_action_post
+      description: Cancel an unpaid order, or request a refund for a paid one.
+      parameters:
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      tags:
+      - commerce
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderCancelResponse'
+          description: ''
+  /commerce/orders/{pk_or_num}/activity/:
+    get:
+      operationId: commerce_orders_activity_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Which field to use when ordering the results.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - commerce
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedOrderActivityList'
+          description: ''
+  /commerce/orders/{pk_or_num}/cancel/:
+    get:
+      operationId: commerce_orders_cancel_retrieve
+      description: Dedicated cancel route; shares the behaviour of ``OrderDetailView.post``.
+      parameters:
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      tags:
+      - commerce
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+          description: ''
+    post:
+      operationId: commerce_order_cancel
+      description: Cancel an unpaid order, or request a refund for a paid one.
+      parameters:
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      tags:
+      - commerce
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderCancelSuccessResponse'
+          description: ''
+  /commerce/orders/{pk_or_num}/confirm-receipt/:
+    post:
+      operationId: commerce_orders_confirm_receipt_create
+      description: The buyer confirms the item arrived. Works from dispatched or in-transit,
+        records delivery, and completes a buy order. A rental stops at delivered because
+        it must still be returned.
+      summary: Confirm receipt of an order
+      parameters:
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      tags:
+      - commerce
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderConfirmReceiptResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderConfirmReceiptError'
+          description: ''
+  /commerce/orders/{pk_or_num}/extend-rental/:
+    post:
+      operationId: commerce_orders_extend_rental_create
+      description: Deprecated. Rentals are extended per item and require payment;
+        this endpoint returns the correct item endpoint to use.
+      summary: Legacy rental extension (per order)
+      parameters:
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      tags:
+      - commerce
+      security:
+      - jwtAuth: []
+      responses:
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LegacyExtendRentalError'
+          description: ''
+  /commerce/orders/{pk_or_num}/invoice/pdf/:
+    get:
+      operationId: commerce_orders_invoice_pdf_retrieve
+      description: |-
+        Generates and returns a beautifully-styled PDF invoice for a specific order.
+        Access restricted to buyer, seller, or admin/staff.
+      parameters:
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      tags:
+      - commerce
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /commerce/orders/{pk_or_num}/items/{item_id}/extend-rental/:
+    post:
+      operationId: commerce_orders_items_extend_rental_create
+      description: |-
+        Create a payable extension for one hire/lease item.
+
+        The item's dates only move once the extension payment is confirmed.
+      summary: Extend one rental item (paid)
+      parameters:
+      - in: path
+        name: item_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      tags:
+      - commerce
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderItemExtendRentalRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OrderItemExtendRentalRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OrderItemExtendRentalRequestRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderItemExtendRentalResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderItemExtendRentalError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderItemExtendRentalGatewayError'
+          description: ''
+  /commerce/orders/{pk_or_num}/ship/:
+    post:
+      operationId: commerce_orders_ship_create
+      parameters:
+      - in: path
+        name: pk_or_num
+        schema:
+          type: string
+        required: true
+      tags:
+      - commerce
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderMarkShippedRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OrderMarkShippedRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OrderMarkShippedRequestRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderMarkShippedResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderMarkShippedError'
+          description: ''
   /commerce/orders/{pk_or_num}/tracking/:
     get:
       operationId: commerce_orders_tracking_retrieve
@@ -3678,293 +4025,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/OrderTrackingDetail'
           description: ''
-  /commerce/orders/{id}/:
-    get:
-      operationId: commerce_orders_retrieve
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - commerce
-      security:
-      - jwtAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Order'
-          description: ''
-    post:
-      operationId: commerce_orders_cancel_action_post
-      description: Cancel an unpaid order, or request a refund for a paid one.
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - commerce
-      security:
-      - jwtAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OrderCancelResponse'
-          description: ''
-  /commerce/orders/{id}/activity/:
-    get:
-      operationId: commerce_orders_activity_list
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      - name: ordering
-        required: false
-        in: query
-        description: Which field to use when ordering the results.
-        schema:
-          type: string
-      - name: page
-        required: false
-        in: query
-        description: A page number within the paginated result set.
-        schema:
-          type: integer
-      - name: search
-        required: false
-        in: query
-        description: A search term.
-        schema:
-          type: string
-      tags:
-      - commerce
-      security:
-      - jwtAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaginatedOrderActivityList'
-          description: ''
-  /commerce/orders/{id}/cancel/:
-    get:
-      operationId: commerce_orders_cancel_retrieve
-      description: Dedicated cancel route; shares the behaviour of ``OrderDetailView.post``.
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - commerce
-      security:
-      - jwtAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Order'
-          description: ''
-    post:
-      operationId: commerce_order_cancel
-      description: Cancel an unpaid order, or request a refund for a paid one.
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - commerce
-      security:
-      - jwtAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OrderCancelSuccessResponse'
-          description: ''
-  /commerce/orders/{id}/confirm-receipt/:
-    post:
-      operationId: commerce_orders_confirm_receipt_create
-      description: The buyer confirms the item arrived. Works from dispatched or in-transit,
-        records delivery, and completes a buy order. A rental stops at delivered because
-        it must still be returned.
-      summary: Confirm receipt of an order
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - commerce
-      security:
-      - jwtAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OrderConfirmReceiptResponse'
-          description: ''
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OrderConfirmReceiptError'
-          description: ''
-  /commerce/orders/{id}/extend-rental/:
-    post:
-      operationId: commerce_orders_extend_rental_create
-      description: Deprecated. Rentals are extended per item and require payment;
-        this endpoint returns the correct item endpoint to use.
-      summary: Legacy rental extension (per order)
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - commerce
-      security:
-      - jwtAuth: []
-      responses:
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LegacyExtendRentalError'
-          description: ''
-  /commerce/orders/{id}/invoice/pdf/:
-    get:
-      operationId: commerce_orders_invoice_pdf_retrieve
-      description: |-
-        Generates and returns a beautifully-styled PDF invoice for a specific order.
-        Access restricted to buyer, seller, or admin/staff.
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - commerce
-      security:
-      - jwtAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: string
-                format: binary
-          description: ''
-  /commerce/orders/{id}/items/{item_id}/extend-rental/:
-    post:
-      operationId: commerce_orders_items_extend_rental_create
-      description: |-
-        Create a payable extension for one hire/lease item.
-
-        The item's dates only move once the extension payment is confirmed.
-      summary: Extend one rental item (paid)
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      - in: path
-        name: item_id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - commerce
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/OrderItemExtendRentalRequestRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/OrderItemExtendRentalRequestRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/OrderItemExtendRentalRequestRequest'
-      security:
-      - jwtAuth: []
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OrderItemExtendRentalResponse'
-          description: ''
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OrderItemExtendRentalError'
-          description: ''
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OrderItemExtendRentalGatewayError'
-          description: ''
-  /commerce/orders/{id}/ship/:
-    post:
-      operationId: commerce_orders_ship_create
-      parameters:
-      - in: path
-        name: id
-        schema:
-          type: integer
-        required: true
-      tags:
-      - commerce
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/OrderMarkShippedRequestRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/OrderMarkShippedRequestRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/OrderMarkShippedRequestRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OrderMarkShippedResponse'
-          description: ''
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OrderMarkShippedError'
-          description: ''
   /commerce/orders/my-orders/:
     get:
       operationId: commerce_orders_my_orders_list
@@ -4090,6 +4150,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaymentVerifyResponse'
+          description: ''
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentVerifyNotFound'
           description: ''
         '503':
           content:
@@ -5523,6 +5589,10 @@ paths:
       summary: List listings
       parameters:
       - in: query
+        name: available_quantity_min
+        schema:
+          type: integer
+      - in: query
         name: category
         schema:
           type: integer
@@ -5571,6 +5641,10 @@ paths:
         schema:
           type: boolean
       - in: query
+        name: in_stock
+        schema:
+          type: boolean
+      - in: query
         name: listing_type
         schema:
           type: string
@@ -5582,6 +5656,10 @@ paths:
         name: max_price
         schema:
           type: number
+      - in: query
+        name: min_order_quantity_max
+        schema:
+          type: integer
       - in: query
         name: min_price
         schema:
@@ -6808,6 +6886,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotificationMarkAllReadResponse'
+          description: ''
+  /notifications/unsubscribe/:
+    get:
+      operationId: notifications_unsubscribe_retrieve
+      tags:
+      - notifications
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          description: HTML unsubscribe confirmation.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnsubscribeError'
           description: ''
   /platform-config/:
     get:
@@ -8089,6 +8183,8 @@ components:
       - verification_approved
       - verification_rejected
       - payout_restored
+      - payout_marked_paid
+      - webhook_registered
       type: string
       description: |-
         * `content_reviewed` - Content Reviewed
@@ -8111,6 +8207,8 @@ components:
         * `verification_approved` - Verification Approved
         * `verification_rejected` - Verification Rejected
         * `payout_restored` - Payout Funds Restored
+        * `payout_marked_paid` - Payout Marked Paid
+        * `webhook_registered` - Webhook Registered
     AdminActionLog:
       type: object
       properties:
@@ -8234,8 +8332,24 @@ components:
       properties:
         error:
           type: string
+        settlement_reference:
+          type: string
+        receipt_url:
+          type: string
+    AdminMarkPayoutPaidRequest:
+      type: object
+      properties:
+        settlement_reference:
+          type: string
+          minLength: 1
+          maxLength: 100
+        receipt_url:
+          type: string
+          format: uri
+          minLength: 1
       required:
-      - error
+      - receipt_url
+      - settlement_reference
     AdminMarkPayoutPaidResponse:
       type: object
       properties:
@@ -8523,6 +8637,18 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        settlement_reference:
+          type: string
+          readOnly: true
+        paid_by:
+          type: integer
+          readOnly: true
+          nullable: true
+        paid_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -8541,9 +8667,12 @@ components:
       - currency
       - failure_reason
       - id
+      - paid_at
+      - paid_by
       - processed_at
       - receipt_url
       - reference
+      - settlement_reference
       - status
       - status_display
       - store_id
@@ -9336,6 +9465,9 @@ components:
       properties:
         message:
           type: string
+        checkout_session_id:
+          type: integer
+          nullable: true
         orders:
           type: array
           items:
@@ -9345,6 +9477,7 @@ components:
           items:
             $ref: '#/components/schemas/CheckoutPayment'
       required:
+      - checkout_session_id
       - message
       - orders
       - payments
@@ -10907,6 +11040,15 @@ components:
           maxLength: 30
         negotiable:
           type: boolean
+        min_order_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+        available_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
         location:
           type: string
           maxLength: 200
@@ -11018,6 +11160,15 @@ components:
           maxLength: 30
         negotiable:
           type: boolean
+        min_order_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+        available_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
         location:
           type: string
           minLength: 1
@@ -11157,6 +11308,15 @@ components:
           maxLength: 30
         negotiable:
           type: boolean
+        min_order_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+        available_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
         location:
           type: string
           maxLength: 200
@@ -11320,6 +11480,15 @@ components:
           maxLength: 30
         negotiable:
           type: boolean
+        min_order_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+        available_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
         location:
           type: string
           minLength: 1
@@ -11536,6 +11705,15 @@ components:
           maxLength: 30
         negotiable:
           type: boolean
+        min_order_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+        available_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
         location:
           type: string
           maxLength: 200
@@ -12299,6 +12477,10 @@ components:
         order_number:
           type: string
           readOnly: true
+        checkout_session_id:
+          type: integer
+          readOnly: true
+          nullable: true
         buyer:
           type: integer
         seller:
@@ -12392,6 +12574,7 @@ components:
       - activities
       - buyer
       - carrier
+      - checkout_session_id
       - commission_amount
       - commission_rate
       - created_at
@@ -12696,6 +12879,17 @@ components:
         order_id:
           type: integer
           readOnly: true
+        id:
+          type: integer
+          readOnly: true
+        checkout_session_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        purchase_type:
+          type: string
+          nullable: true
+          readOnly: true
         order_number:
           type: string
           maxLength: 40
@@ -12744,12 +12938,15 @@ components:
           readOnly: true
       required:
       - carrier
+      - checkout_session_id
       - created_at
+      - id
       - last_event
       - last_event_at
       - listing_title
       - order_id
       - order_number
+      - purchase_type
       - quantity
       - total_amount
     OrderMarkShippedError:
@@ -14136,6 +14333,15 @@ components:
           maxLength: 30
         negotiable:
           type: boolean
+        min_order_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+        available_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
         location:
           type: string
           minLength: 1
@@ -14515,14 +14721,6 @@ components:
           minLength: 1
           maxLength: 10
         interested_categories: {}
-        email_newsletter:
-          type: boolean
-        email_promotions:
-          type: boolean
-        email_order_updates:
-          type: boolean
-        email_unsubscribe_all:
-          type: boolean
     PatchedUserProfileUpdateRequest:
       type: object
       description: Serializer for updating user profile
@@ -14639,6 +14837,20 @@ components:
         * `failed` - Failed
         * `partially_refunded` - Partially refunded
         * `refunded` - Refunded
+    PaymentVerifyNotFound:
+      type: object
+      properties:
+        status:
+          type: string
+        message:
+          type: string
+        checkout_session_id:
+          type: integer
+          nullable: true
+      required:
+      - checkout_session_id
+      - message
+      - status
     PaymentVerifyResponse:
       type: object
       properties:
@@ -14648,7 +14860,9 @@ components:
           type: string
         checkout_session_id:
           type: integer
+          nullable: true
       required:
+      - checkout_session_id
       - message
       - status
     PaymentVerifyUnavailable:
@@ -14658,7 +14872,11 @@ components:
           type: string
         message:
           type: string
+        checkout_session_id:
+          type: integer
+          nullable: true
       required:
+      - checkout_session_id
       - message
       - status
     Payout:
@@ -14709,6 +14927,18 @@ components:
           type: string
           format: uri
           readOnly: true
+        settlement_reference:
+          type: string
+          readOnly: true
+        paid_by:
+          type: integer
+          readOnly: true
+          nullable: true
+        paid_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
         processed_at:
           type: string
           format: date-time
@@ -14726,9 +14956,12 @@ components:
       - destination
       - failure_reason
       - id
+      - paid_at
+      - paid_by
       - processed_at
       - receipt_url
       - reference
+      - settlement_reference
       - status
     PayoutCreate:
       type: object
@@ -15566,6 +15799,21 @@ components:
       required:
       - account_name
       - account_number
+    RetryPaymentError:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+        amount:
+          type: string
+        limit:
+          type: string
+        currency:
+          type: string
+      required:
+      - error
     RetryPaymentResponse:
       type: object
       properties:
@@ -15574,6 +15822,13 @@ components:
           format: uri
       required:
       - authorization_url
+    RetryPaymentUnavailable:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+      - error
     RevokeAdminError:
       type: object
       properties:
@@ -16531,6 +16786,15 @@ components:
         price_display:
           type: string
           readOnly: true
+        min_order_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+        available_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
         location:
           type: string
           maxLength: 200
@@ -17176,6 +17440,13 @@ components:
       - message
       - tokens
       - user
+    UnsubscribeError:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+      - error
     UploadListingImagesRequestRequest:
       type: object
       properties:
@@ -17328,12 +17599,16 @@ components:
         interested_categories: {}
         email_newsletter:
           type: boolean
+          readOnly: true
         email_promotions:
           type: boolean
+          readOnly: true
         email_order_updates:
           type: boolean
+          readOnly: true
         email_unsubscribe_all:
           type: boolean
+          readOnly: true
         created_at:
           type: string
           format: date-time
@@ -17344,6 +17619,10 @@ components:
           readOnly: true
       required:
       - created_at
+      - email_newsletter
+      - email_order_updates
+      - email_promotions
+      - email_unsubscribe_all
       - id
       - updated_at
     UserProfile:
@@ -18036,6 +18315,38 @@ components:
       - id
       - transaction_type
       - transaction_type_display
+    WebhookRegistrationError:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+      - error
+    WebhookRegistrationRequestRequest:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+          minLength: 1
+        events:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      required:
+      - url
+    WebhookRegistrationResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        webhook:
+          type: object
+          additionalProperties: {}
+      required:
+      - message
+      - webhook
   securitySchemes:
     jwtAuth:
       type: http
