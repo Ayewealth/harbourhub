@@ -26,6 +26,8 @@ from .auth import has_admin_module_permission, HasAdminModulePermission
 from .constants import AdminModule
 from .filters import AdminPayoutFilter
 from .tasks import send_verification_decision_email
+from .webhook_permissions import IsDashboardOwner
+from apps.commerce.paystack import register_webhook
 
 from apps.accounts.models import VerificationRequest
 from apps.accounts.serializers import VerificationRequestSerializer
@@ -1388,3 +1390,41 @@ class PublicPlatformConfigView(APIView):
     )
     def get(self, request):
         return Response(PublicPlatformConfigSerializer(PlatformConfig.get()).data)
+
+
+class AdminWebhookRegistrationView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsDashboardOwner]
+
+    @extend_schema(
+        request=inline_serializer(name='WebhookRegistrationRequest', fields={
+            'url': serializers.URLField(),
+            'events': serializers.ListField(child=serializers.CharField(), required=False),
+        }),
+        responses={
+            201: inline_serializer(name='WebhookRegistrationResponse', fields={
+                'message': serializers.CharField(),
+                'webhook': serializers.DictField(),
+            }),
+            400: inline_serializer(name='WebhookRegistrationError', fields={
+                'error': serializers.CharField(),
+            }),
+        }
+    )
+    def post(self, request):
+        url = request.data.get("url")
+        if not url:
+            return Response({"error": "url is required."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            webhook = register_webhook(url, request.data.get("events"))
+        except Exception as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        AdminActionLog.log_action(
+            admin_user=request.user,
+            action_type=AdminActionLog.ActionType.WEBHOOK_REGISTERED,
+            description=f"Registered Paystack webhook URL {url}.",
+        )
+        return Response(
+            {"message": "Webhook registered.", "webhook": webhook},
+            status=status.HTTP_201_CREATED,
+        )

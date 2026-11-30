@@ -248,3 +248,26 @@ def initiate_refund(transaction_reference: str, amount_kobo: int | None = None,
     except Exception as exc:
         logger.exception("Paystack refund error: %s", exc)
     return None
+
+
+def register_webhook(url, events=None):
+    """Register or rotate the Paystack webhook URL."""
+    payload = {
+        "url": url,
+        "events": events or [
+            "charge.success", "charge.failed",
+            "transfer.success", "transfer.failed", "transfer.reversed",
+            "refund.processed", "refund.failed",
+        ],
+    }
+    response = requests.post(
+        f"{PAYSTACK_BASE_URL}/webhook",
+        json=payload,
+        headers=_headers(),
+        timeout=30,
+    )
+    data = response.json()
+    if not data.get("status"):
+        logger.error("Paystack webhook registration failed: %s", data)
+        raise ValueError(data.get("message", "Webhook registration failed"))
+    return data["data"]

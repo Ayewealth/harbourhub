@@ -11,6 +11,7 @@ from .views import (
     AdminPaymentListView,
     AdminPayoutListView,
     AdminMarkPayoutPaidView,
+    AdminWebhookRegistrationView,
     AdminActivityViewSet,
     AdminOrderViewSet,
     AdminPaymentStatsView,
@@ -74,6 +75,10 @@ urlpatterns = router.urls + [
     path('payments/payouts/', AdminPayoutListView.as_view()),
     path('payments/payouts/<int:pk>/mark-paid/',
          AdminMarkPayoutPaidView.as_view(), name='admin-mark-payout-paid'),
+    path(
+        'webhooks/paystack/register/', AdminWebhookRegistrationView.as_view(),
+        name='admin-webhook-register',
+    ),
 
     # Reports/Analytics
     path('reports/stats/', AdminReportStatsView.as_view()),
