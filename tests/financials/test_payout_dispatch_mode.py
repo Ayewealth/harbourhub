@@ -130,3 +130,41 @@ def test_unfreeze_dispatches_in_paystack_mode(settings, django_user_model):
     assert response.status_code == 200
     delay.assert_called_once_with(payout.id)
     notify.assert_not_called()
+
+
+def test_shipped_default_resolves_to_manual_without_env_override(monkeypatch):
+    """The shipped default must stay manual when no env override is present."""
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    monkeypatch.delenv("PAYOUT_DISPATCH_MODE", raising=False)
+
+    # A fresh process loads the shipped settings with the env var absent, so a
+    # regression in the config() default is observed rather than cached.
+    env = os.environ.copy()
+    env.pop("PAYOUT_DISPATCH_MODE", None)
+    env["DJANGO_SETTINGS_MODULE"] = "hb.settings_test"
+    env["SENTRY_DSN"] = ""
+    script = (
+        "import json; "
+        "from django.conf import settings; "
+        "from apps.financials.services import payout_dispatch_enabled; "
+        "print(json.dumps({"
+        "'mode': settings.PAYOUT_DISPATCH_MODE, "
+        "'enabled': payout_dispatch_enabled()}))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+    effective = json.loads(result.stdout.strip())
+    assert effective["mode"] == "manual"
+    assert effective["enabled"] is False
