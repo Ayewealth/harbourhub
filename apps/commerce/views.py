@@ -123,13 +123,20 @@ def _parse_expected_date(raw):
 
 
 def resolve_order(pk_or_num, user, queryset=None):
-    """Resolve an order by numeric id or order_number for the given user."""
+    """Resolve an order by numeric id or order_number for the given user.
+
+    An explicitly supplied queryset is already scoped by the caller; only the
+    default lookup applies buyer/seller/store-user visibility filtering.
+    """
     from django.db.models import Q
 
-    base = queryset if queryset is not None else Order.objects.all()
-    visible = base.filter(
-        Q(buyer=user) | Q(seller=user) | Q(store__user=user)
-    ).distinct()
+    if queryset is not None:
+        base = queryset
+    else:
+        base = Order.objects.filter(
+            Q(buyer=user) | Q(seller=user) | Q(store__user=user)
+        )
+    visible = base.distinct()
     if str(pk_or_num).isdigit():
         return get_object_or_404(visible, pk=int(pk_or_num))
     return get_object_or_404(visible, order_number=str(pk_or_num))
@@ -2195,7 +2202,7 @@ class OrderInvoicePDFView(APIView):
         from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
         from reportlab.lib.units import inch
 
-        order = resolve_order(pk_or_num, request.user)
+        order = resolve_order(pk_or_num, request.user, Order.objects.all())
 
         # Access check: Buyer, Seller, or Admin
         if not (request.user == order.buyer or request.user == order.seller or request.user.is_staff or request.user.is_superuser):
