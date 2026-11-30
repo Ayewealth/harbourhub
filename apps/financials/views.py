@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.financials.tasks import process_payout_task
+from apps.notifications.utils import notify_admin_payout_requested
 
 from .serializers import (
     BankAccountSerializer,
@@ -24,7 +25,7 @@ from .serializers import (
     WalletTransactionSerializer,
 )
 from .models import BankAccount, VendorEarning, Payout, WalletTransaction
-from .services import wallet_for_store
+from .services import payout_dispatch_enabled, wallet_for_store
 from apps.admin_panel.permissions import IsAdminOrSuperAdmin
 from apps.admin_panel.models import AdminActionLog
 
@@ -202,9 +203,9 @@ class PayoutListCreateView(generics.ListCreateAPIView):
             )
 
         # Trigger async transfer
-        from apps.notifications.utils import notify_admin_payout_requested
         notify_admin_payout_requested(payout)
-        process_payout_task.delay(payout.id)
+        if payout_dispatch_enabled():
+            process_payout_task.delay(payout.id)
 
 
 class BankListView(APIView):
@@ -329,7 +330,10 @@ class PayoutUnfreezeView(APIView):
         payout.status = Payout.Status.REQUESTED
         payout.save(update_fields=['status'])
 
-        process_payout_task.delay(payout.id)
+        if payout_dispatch_enabled():
+            process_payout_task.delay(payout.id)
+        else:
+            notify_admin_payout_requested(payout)
 
         AdminActionLog.log_action(
             admin_user=request.user,

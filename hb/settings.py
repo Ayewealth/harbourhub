@@ -661,6 +661,7 @@ PAYSTACK_WEBHOOK_URL = config(
 PAYSTACK_MAX_TRANSACTION_NGN = config(
     "PAYSTACK_MAX_TRANSACTION_NGN", default=10_000_000, cast=int
 )
+PAYOUT_DISPATCH_MODE = config("PAYOUT_DISPATCH_MODE", default="manual")
 
 # =============================================================================
 # SOCIAL LOGIN

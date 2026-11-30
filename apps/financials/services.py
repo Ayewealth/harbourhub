@@ -15,6 +15,13 @@ def money(value) -> Decimal:
     return Decimal(value or 0).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def payout_dispatch_enabled() -> bool:
+    """Return True only when automatic Paystack Transfers are explicitly enabled."""
+    from django.conf import settings
+
+    return str(getattr(settings, "PAYOUT_DISPATCH_MODE", "manual")).lower() == "paystack"
+
+
 def wallet_for_store(store, user=None, currency="NGN", *, lock=False):
     """Return (creating if needed) the single wallet for ``store``.
 
