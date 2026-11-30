@@ -1,6 +1,8 @@
 from datetime import timedelta
+from importlib import import_module
 
 import pytest
+from django.apps import apps as global_apps
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -159,6 +161,53 @@ def test_finalize_payment_locks_checkout_session_row():
         if "checkout_sessions" in query["sql"] and "FOR UPDATE" in query["sql"]
     ]
     assert locked_session_queries, "finalize_payment must lock the checkout session row"
+
+
+@pytest.mark.django_db
+def test_backfill_reconciles_paid_sessions_and_expires_stale_unpaid_ones():
+    backfill_expiry = import_module(
+        "apps.commerce.migrations.0017_backfill_checkout_session_expiry"
+    ).backfill_expiry
+
+    old = timezone.now() - timedelta(hours=2)
+    paid_order = OrderFactory()
+    paid_session = paid_order.checkout_session
+    CheckoutSession.objects.filter(pk=paid_session.pk).update(
+        created_at=old,
+        expires_at=None,
+        status=CheckoutSession.Status.PENDING,
+    )
+    paid_at = old + timedelta(minutes=5)
+    PaymentFactory(
+        checkout_session=paid_session,
+        buyer=paid_session.buyer,
+        amount=paid_order.total_amount,
+        status=Payment.Status.SUCCESS,
+        paid_at=paid_at,
+    )
+
+    stale_order = OrderFactory()
+    stale_session = stale_order.checkout_session
+    CheckoutSession.objects.filter(pk=stale_session.pk).update(
+        created_at=old,
+        expires_at=old + timedelta(minutes=30),
+        status=CheckoutSession.Status.PENDING,
+    )
+
+    backfill_expiry(global_apps, None)
+
+    paid_session.refresh_from_db()
+    stale_session.refresh_from_db()
+    paid_order.refresh_from_db()
+    stale_order.refresh_from_db()
+
+    assert paid_session.status == CheckoutSession.Status.PAID
+    assert paid_session.paid_at == paid_at
+    assert paid_session.expires_at == old + timedelta(minutes=30)
+    assert paid_order.status == Order.Status.PENDING_PAYMENT
+
+    assert stale_session.status == CheckoutSession.Status.EXPIRED
+    assert stale_order.status == Order.Status.PENDING_PAYMENT
 
 
 @pytest.mark.django_db
