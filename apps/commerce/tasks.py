@@ -88,3 +88,42 @@ def reconcile_pending_payments_task():
         reconciled += 1
 
     return reconciled
+
+
+@shared_task(name="apps.commerce.tasks.expire_checkout_sessions_task")
+def expire_checkout_sessions_task():
+    """Expire stale checkout sessions and cancel their pending orders."""
+    from apps.commerce.models import CheckoutSession, Order, Payment
+    from apps.commerce.services.orders import transition
+    from apps.notifications.utils import notify_order_cancelled
+
+    now = timezone.now()
+    stale = CheckoutSession.objects.filter(
+        status=CheckoutSession.Status.PENDING,
+        expires_at__lte=now,
+    )
+
+    with transaction.atomic():
+        for session in stale.select_for_update():
+            # A successful gateway charge must never be cancelled by expiry.
+            if Payment.objects.filter(
+                checkout_session=session, status=Payment.Status.SUCCESS
+            ).exists():
+                session.status = CheckoutSession.Status.PAID
+                session.paid_at = now
+                session.save(update_fields=["status", "paid_at"])
+                continue
+
+            session.status = CheckoutSession.Status.EXPIRED
+            session.cancelled_at = now
+            session.save(update_fields=["status", "cancelled_at"])
+
+            for order in session.orders.filter(status=Order.Status.PENDING_PAYMENT):
+                transition(
+                    order,
+                    "order_cancelled",
+                    reason="Checkout session expired.",
+                    message="Order cancelled because the checkout session expired.",
+                )
+                notify_order_cancelled(order, None)
+

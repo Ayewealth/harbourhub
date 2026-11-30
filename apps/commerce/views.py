@@ -1359,6 +1359,7 @@ class CheckoutView(APIView):
                 buyer=request.user,
                 total_amount=grand_total,
                 currency="NGN",
+                expires_at=timezone.now() + timedelta(minutes=30),
             )
 
             orders_created = []

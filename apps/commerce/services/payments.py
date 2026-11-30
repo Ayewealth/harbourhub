@@ -7,13 +7,17 @@ from django.utils import timezone
 from apps.financials.services import accrue_earning, money
 from apps.notifications.utils import notify_order_paid
 
-from ..models import Order, OrderActivity, Payment
+from ..models import CheckoutSession, Order, OrderActivity, Payment
 
 logger = logging.getLogger(__name__)
 
 
 class PaymentAmountMismatch(ValueError):
     pass
+
+
+class CheckoutSessionClosed(ValueError):
+    """A successful charge arrived after the session expired or was cancelled."""
 
 
 def _normalise_payload(payload: dict) -> dict:
@@ -33,6 +37,16 @@ def finalize_payment(payment, gateway_payload: dict):
     if payment.status == Payment.Status.SUCCESS:
         return False
 
+    checkout_session = payment.checkout_session
+    if checkout_session and checkout_session.status in (
+        CheckoutSession.Status.EXPIRED,
+        CheckoutSession.Status.CANCELLED,
+    ):
+        raise CheckoutSessionClosed(
+            f"Payment {payment.reference} arrived after checkout session "
+            f"{checkout_session.pk} was {checkout_session.status}."
+        )
+
     payload = _normalise_payload(gateway_payload)
     gateway_amount = payload.get("amount")
     if gateway_amount not in (None, 0, "0"):
@@ -48,7 +62,6 @@ def finalize_payment(payment, gateway_payload: dict):
     payment.gateway_response = gateway_payload or {}
     payment.save(update_fields=["status", "paid_at", "gateway_response"])
 
-    checkout_session = payment.checkout_session
     if checkout_session:
         for order in checkout_session.orders.select_for_update():
             if order.status != Order.Status.PENDING_PAYMENT:
@@ -78,6 +91,11 @@ def finalize_payment(payment, gateway_payload: dict):
                 message="Payment confirmed.",
             )
             accrue_earning(order)
+
+    if checkout_session is not None:
+        checkout_session.status = CheckoutSession.Status.PAID
+        checkout_session.paid_at = timezone.now()
+        checkout_session.save(update_fields=["status", "paid_at"])
 
     extension = getattr(payment, "rental_extension", None)
     if extension is not None:
