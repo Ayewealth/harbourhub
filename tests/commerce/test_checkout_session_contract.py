@@ -3,8 +3,13 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
-from apps.commerce.models import CheckoutSession, OrderActivity, Payment
-from tests.factories import OrderFactory, PaymentFactory, UserFactory
+from apps.commerce.models import CheckoutSession, Order, OrderActivity, Payment
+from tests.factories import (
+    CheckoutSessionFactory,
+    OrderFactory,
+    PaymentFactory,
+    UserFactory,
+)
 
 
 @pytest.mark.django_db
@@ -121,3 +126,38 @@ def test_non_party_cannot_reach_unrelated_order_by_order_number():
     # its explicit permission check; the activity view scopes its queryset.
     assert invoice.status_code == 403
     assert activity.status_code == 404
+
+
+@pytest.mark.django_db
+def test_cancelling_one_unpaid_order_cancels_its_siblings_and_session():
+    buyer = UserFactory()
+    session = CheckoutSessionFactory(buyer=buyer)
+    first = OrderFactory(
+        buyer=buyer,
+        checkout_session=session,
+        status=Order.Status.PENDING_PAYMENT,
+    )
+    second = OrderFactory(
+        buyer=buyer,
+        checkout_session=session,
+        status=Order.Status.PENDING_PAYMENT,
+    )
+    client = APIClient()
+    client.force_authenticate(buyer)
+
+    response = client.post(
+        reverse("order-cancel", args=[first.order_number]),
+        {},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    assert response.data == {
+        "message": "Order and checkout session cancelled successfully"
+    }
+    first.refresh_from_db()
+    second.refresh_from_db()
+    session.refresh_from_db()
+    assert first.status == Order.Status.CANCELLED
+    assert second.status == Order.Status.CANCELLED
+    assert session.status == CheckoutSession.Status.CANCELLED

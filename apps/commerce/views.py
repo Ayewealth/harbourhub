@@ -637,29 +637,40 @@ class OrderDetailView(generics.RetrieveAPIView):
             if order.status == Order.Status.PENDING_PAYMENT and order.checkout_session_id:
                 from apps.commerce.models import CheckoutSession
 
-                session = order.checkout_session
-                if session.status == CheckoutSession.Status.PENDING:
-                    with transaction.atomic():
+                with transaction.atomic():
+                    # Lock the session row before its orders, matching the
+                    # session -> orders order used by finalize_payment().
+                    session = CheckoutSession.objects.select_for_update().get(
+                        pk=order.checkout_session_id
+                    )
+                    if session.status == CheckoutSession.Status.PENDING:
                         siblings = list(
                             session.orders.select_for_update().filter(
                                 status=Order.Status.PENDING_PAYMENT
                             )
                         )
                         for sibling in siblings:
-                            transition(
+                            cancelled = transition(
                                 sibling,
                                 "order_cancelled",
                                 actor=request.user,
                                 reason=(request.data.get("reason") or "").strip(),
                                 message="Order cancelled because another item in the checkout was cancelled.",
                             )
-                            notify_order_cancelled(sibling, cancelled_by=request.user)
+                            transaction.on_commit(
+                                lambda cancelled=cancelled, user=request.user:
+                                    notify_order_cancelled(
+                                        cancelled, cancelled_by=user
+                                    )
+                            )
                         session.status = CheckoutSession.Status.CANCELLED
                         session.cancelled_at = timezone.now()
                         session.save(update_fields=["status", "cancelled_at"])
-                    return Response({
-                        'message': 'Order and checkout session cancelled successfully',
-                    })
+                        return Response({
+                            'message': 'Order and checkout session cancelled successfully',
+                        })
+            # The re-locked session is no longer PENDING (or the atomic block
+            # found nothing to do): cancel only this order.
             try:
                 transition(
                     order,
