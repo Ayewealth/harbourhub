@@ -99,6 +99,10 @@ def finalize_refund(refund: Refund, payload: dict | None = None):
                 ]
             )
 
+            from apps.listings.inventory import restore_order_stock
+
+            restore_order_stock(order)
+
             dispute = (
                 Dispute.objects.select_for_update()
                 .filter(order=order)
@@ -132,3 +136,57 @@ def finalize_refund(refund: Refund, payload: dict | None = None):
             )
 
     return refund
+
+
+@transaction.atomic
+def handle_payment_failure_after_charge(payment, reason):
+    """Refund and cancel orders when settlement fails after a gateway charge."""
+    from apps.commerce.services.orders import transition
+    from apps.notifications.utils import _admin_recipients, create_notification
+
+    # finalize_payment() is atomic, so an exception rolls the row back to
+    # PENDING. Restore SUCCESS first so request_refund() (which rejects
+    # non-success payments) can run, then mark FAILED after the refund.
+    payment = Payment.objects.select_for_update().get(pk=payment.pk)
+    if payment.status == Payment.Status.PENDING:
+        payment.status = Payment.Status.SUCCESS
+        payment.paid_at = timezone.now()
+    payment.gateway_response = {
+        **(payment.gateway_response or {}),
+        "settlement_failure_reason": reason,
+    }
+    payment.save(update_fields=["status", "paid_at", "gateway_response"])
+
+    refund = request_refund(payment, payment.amount, reason, actor=None)
+    payment.status = Payment.Status.FAILED
+    payment.gateway_response = {
+        **(payment.gateway_response or {}),
+        "refund_reference": refund.reference,
+    }
+    payment.save(update_fields=["status", "gateway_response"])
+
+    for order in payment.checkout_session.orders.filter(
+        status=Order.Status.PENDING_PAYMENT
+    ):
+        transition(
+            order,
+            "order_cancelled",
+            reason=reason,
+            message="Order cancelled because payment could not settle.",
+        )
+
+    for admin in _admin_recipients():
+        create_notification(
+            recipient=admin,
+            notification_type="payment_failed",
+            title="Payment failed after charge",
+            message=(
+                f"Payment {payment.reference} could not settle: {reason}. "
+                "The buyer has been refunded and the order was cancelled."
+            ),
+            priority="high",
+            action_url="/admin/payments",
+            related_object_type="payment",
+            related_object_id=payment.id,
+        )
+    return True

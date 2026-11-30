@@ -72,7 +72,12 @@ def reconcile_pending_payments_task():
 
     from apps.commerce.models import Payment
     from apps.commerce.paystack import verify_transaction
-    from apps.commerce.services.payments import finalize_payment
+    from apps.commerce.services.payments import (
+        CheckoutSessionClosed,
+        StockUnavailableAtPayment,
+        finalize_payment,
+    )
+    from apps.commerce.services.refunds import handle_payment_failure_after_charge
 
     cutoff = timezone.now() - timedelta(minutes=10)
     reconciled = 0
@@ -84,7 +89,11 @@ def reconcile_pending_payments_task():
         data = verify_transaction(payment.reference)
         if not data or data.get("status") != "success":
             continue
-        finalize_payment(payment, data)
+        try:
+            finalize_payment(payment, data)
+        except (StockUnavailableAtPayment, CheckoutSessionClosed) as exc:
+            handle_payment_failure_after_charge(payment, str(exc))
+            continue
         reconciled += 1
 
     return reconciled

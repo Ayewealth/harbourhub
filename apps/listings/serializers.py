@@ -106,6 +106,7 @@ class ListingListSerializer(CurrencyConverterMixin, serializers.ModelSerializer)
         fields = (
             "id", "title", "description", "category", "store", "store_name", "store_slug", "category_name", "category_full_name",
             "listing_type", "price", "currency", "currency_symbol", "price_unit", "negotiable",
+            "min_order_quantity", "available_quantity",
             "location", "location_display", "country", "city",
             "contact_name", "contact_email", "contact_phone",
             "manufacturer", "model", "year", "condition",
@@ -182,6 +183,7 @@ class ListingDetailSerializer(CurrencyConverterMixin, serializers.ModelSerialize
         fields = (
             "id", "title", "description", "category", "store", "store_name", "store_slug", "store_logo", "category_name", "category_full_name",
             "listing_type", "price", "currency", "currency_symbol", "price_unit", "negotiable",
+            "min_order_quantity", "available_quantity",
             "location", "location_display", "country", "state_province", "city",
             "contact_name", "contact_email", "contact_phone",
             "manufacturer", "model", "year", "condition", "service_area",
@@ -247,6 +249,7 @@ class ListingCreateUpdateSerializer(serializers.ModelSerializer):
         fields = (
             "id", "title", "description", "category", "store", "listing_type",
             "price", "currency", "price_unit", "negotiable",
+            "min_order_quantity", "available_quantity",
             "location", "country", "state_province", "city",
             "contact_name", "contact_email", "contact_phone",
             "manufacturer", "model", "year", "condition", "service_area",

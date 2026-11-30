@@ -13,6 +13,13 @@ class ListingFilter(filters.FilterSet):
     condition = filters.CharFilter(field_name="condition", lookup_expr="iexact")
     vendor_verified = filters.BooleanFilter(method="filter_vendor_verified")
     price_range = filters.RangeFilter(field_name="price")
+    available_quantity_min = filters.NumberFilter(
+        field_name="available_quantity", lookup_expr="gte"
+    )
+    min_order_quantity_max = filters.NumberFilter(
+        field_name="min_order_quantity", lookup_expr="lte"
+    )
+    in_stock = filters.BooleanFilter(method="filter_in_stock")
 
     # Year
     year_min = filters.NumberFilter(field_name="year", lookup_expr="gte")
@@ -143,3 +150,12 @@ class ListingFilter(filters.FilterSet):
         if value:
             return queryset.filter(store__is_verified=True)
         return queryset
+
+    def filter_in_stock(self, queryset, name, value):
+        if value is None:
+            return queryset
+        if value:
+            return queryset.filter(
+                Q(available_quantity__isnull=True) | Q(available_quantity__gt=0)
+            )
+        return queryset.filter(available_quantity=0)

@@ -98,6 +98,10 @@ def transition(order, event, actor=None, **payload):
             order.cancellation_reason = reason
             update_fields.append("cancellation_reason")
 
+        from apps.listings.inventory import restore_order_stock
+
+        restore_order_stock(order)
+
     order.status = to_status
     order.save(update_fields=update_fields)
 

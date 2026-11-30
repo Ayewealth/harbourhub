@@ -282,6 +282,7 @@ class OrderItem(models.Model):
     quote_request = models.ForeignKey('commerce.QuoteRequest', on_delete=models.SET_NULL, null=True, blank=True)
     purchase_type = models.CharField(max_length=16, choices=Order.OrderType.choices)
     quantity = models.PositiveIntegerField(default=1)
+    stock_decremented = models.BooleanField(default=False)
     unit_price = models.DecimalField(max_digits=14, decimal_places=2)
     original_currency = models.CharField(max_length=3, default="NGN")
     original_unit_price = models.DecimalField(

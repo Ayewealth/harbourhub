@@ -5,6 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.financials.services import accrue_earning, money
+from apps.listings.inventory import decrement_stock
 from apps.notifications.utils import notify_order_paid
 
 from ..models import CheckoutSession, Order, OrderActivity, Payment
@@ -18,6 +19,10 @@ class PaymentAmountMismatch(ValueError):
 
 class CheckoutSessionClosed(ValueError):
     """A successful charge arrived after the session expired or was cancelled."""
+
+
+class StockUnavailableAtPayment(ValueError):
+    """Stock ran out between checkout and the successful charge."""
 
 
 def _normalise_payload(payload: dict) -> dict:
@@ -80,6 +85,21 @@ def finalize_payment(payment, gateway_payload: dict):
             order.commission_amount = money(
                 (order.subtotal or Decimal("0.00")) * rate / Decimal("100")
             )
+
+            # Only a paid buy order consumes stock. Hire/lease items are
+            # excluded, and the row lock in decrement_stock serialises buyers.
+            buy_items = list(
+                order.items.filter(purchase_type=Order.OrderType.BUY)
+                .exclude(listing__isnull=True)
+            )
+            for buy_item in buy_items:
+                try:
+                    decrement_stock(buy_item.listing, buy_item.quantity)
+                except Exception as exc:
+                    raise StockUnavailableAtPayment(str(exc)) from exc
+                buy_item.stock_decremented = True
+                buy_item.save(update_fields=["stock_decremented"])
+
             order.status = Order.Status.PAID
             order.save(
                 update_fields=[

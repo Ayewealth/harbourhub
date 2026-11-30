@@ -262,7 +262,9 @@ class RequestQuoteInChatView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        serializer = RequestQuoteInChatSerializer(data=request.data)
+        serializer = RequestQuoteInChatSerializer(
+            data=request.data, context={"listing": conversation.listing}
+        )
         serializer.is_valid(raise_exception=True)
 
         # Create QuoteRequest
@@ -409,6 +411,10 @@ class MoveQuoteToCartFromChatView(APIView):
 
         quoted_price = request.data.get(
             'quoted_price') or quote.listing.price
+
+        from apps.listings.inventory import validate_quantity
+
+        validate_quantity(quote.listing, quote.quantity, quote.purchase_type)
 
         CartItem.objects.update_or_create(
             cart=cart,

@@ -312,10 +312,10 @@ class QuoteRequestListCreateView(generics.ListCreateAPIView):
         base_price = listing.price or 0
         purchase_type = serializer.validated_data.get('purchase_type')
         if purchase_type in ['rent', 'lease']:
-            standard_price = base_price * quantity * duration_days
+            standard_price = money(base_price * quantity * duration_days)
         else:
-            standard_price = base_price * quantity
-            
+            standard_price = money(base_price * quantity)
+
         quote = serializer.save(buyer=self.request.user, standard_price=standard_price)
         notify_quote_received(quote)
         track_quote_requested(self.request.user, quote)
@@ -506,6 +506,10 @@ class MoveQuoteToCartView(APIView):
                 return Response({'error': str(exc)}, status=400)
 
         total_price = money(total_price)
+
+        from apps.listings.inventory import validate_quantity
+
+        validate_quantity(quote.listing, quote.quantity, quote.purchase_type)
 
         CartItem.objects.update_or_create(
             cart=cart,
@@ -1267,6 +1271,8 @@ class CartItemDetailView(APIView):
             if int(quantity) <= 0:
                 item.delete()
                 return Response({'message': 'Item removed from cart.'})
+            from apps.listings.inventory import validate_quantity
+            validate_quantity(item.listing, quantity, item.purchase_type)
             item.quantity = quantity
 
         if duration_days is not None:
@@ -1374,6 +1380,10 @@ class CheckoutView(APIView):
         priced = []
         grand_total = Decimal("0.00")
         for item in cart_items:
+            from apps.listings.inventory import validate_quantity
+
+            validate_quantity(item.listing, item.quantity, item.purchase_type)
+
             currency = (item.listing.currency or "NGN").upper()
             try:
                 subtotal = convert_to_ngn(item.subtotal, currency)

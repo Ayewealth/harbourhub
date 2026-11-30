@@ -33,6 +33,8 @@ class StoreListingMiniSerializer(CurrencyConverterMixin, serializers.ModelSerial
             "price",
             "currency",
             "price_display",
+            "min_order_quantity",
+            "available_quantity",
             "location",
             "featured",
             "status",

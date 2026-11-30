@@ -13,6 +13,8 @@ from apps.core.currency import (
     convert_money,
     get_preferred_currency,
 )
+from apps.financials.services import money
+from apps.listings.inventory import validate_quantity
 from apps.listings.models import Listing
 
 from .models import Cart, CartItem, Order, OrderItem, OrderActivity, Payment, QuoteRequest
@@ -47,6 +49,16 @@ class QuoteRequestCreateSerializer(serializers.ModelSerializer):
         if value.status != Listing.Status.PUBLISHED:
             raise serializers.ValidationError("Listing must be published.")
         return value
+
+    def validate(self, attrs):
+        from apps.listings.inventory import validate_quantity
+
+        validate_quantity(
+            attrs["listing"],
+            attrs.get("quantity", 1),
+            attrs.get("purchase_type"),
+        )
+        return attrs
 
     def create(self, validated_data):
         validated_data["buyer"] = self.context["request"].user
@@ -151,6 +163,31 @@ class QuoteRequestSerializer(CurrencyConverterMixin, serializers.ModelSerializer
 
         return ret
 
+    def validate(self, attrs):
+        instance = self.instance
+        listing = attrs.get("listing", getattr(instance, "listing", None))
+        quantity = attrs.get("quantity", getattr(instance, "quantity", 1) or 1)
+        purchase_type = attrs.get(
+            "purchase_type", getattr(instance, "purchase_type", None)
+        )
+        validate_quantity(listing, quantity, purchase_type)
+        return attrs
+
+    def update(self, instance, validated_data):
+        listing = validated_data.get("listing", instance.listing)
+        quantity = validated_data.get("quantity", instance.quantity) or 1
+        duration_days = (
+            validated_data.get("duration_days", instance.duration_days) or 1
+        )
+        purchase_type = validated_data.get("purchase_type", instance.purchase_type)
+
+        base_price = listing.price or 0
+        if purchase_type in ("rent", "lease"):
+            instance.standard_price = money(base_price * quantity * duration_days)
+        else:
+            instance.standard_price = money(base_price * quantity)
+        return super().update(instance, validated_data)
+
 
 class QuoteRequestVendorUpdateSerializer(serializers.ModelSerializer):
     """Vendor-only update: counter-offer price and notes.
@@ -176,6 +213,12 @@ class QuoteRequestVendorUpdateSerializer(serializers.ModelSerializer):
         fields = ("adjustments", "vendor_notes", "currency")
 
     def validate(self, attrs):
+        validate_quantity(
+            self.instance.listing,
+            self.instance.quantity,
+            self.instance.purchase_type,
+        )
+
         adjustments = attrs.get("adjustments")
         if adjustments is None:
             return attrs
@@ -497,6 +540,8 @@ class CartItemCreateSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         listing = attrs['listing']
         purchase_type = attrs.get('purchase_type', CartItem.PurchaseType.BUY)
+
+        validate_quantity(listing, attrs.get('quantity', 1), purchase_type)
 
         # Validate duration for rent/lease
         if purchase_type in [

@@ -12,7 +12,12 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 
 from .models import Payment, WebhookEvent
-from .services.payments import finalize_payment
+from .services.payments import (
+    CheckoutSessionClosed,
+    StockUnavailableAtPayment,
+    finalize_payment,
+)
+from .services.refunds import handle_payment_failure_after_charge
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +142,10 @@ class PaystackWebhookView(APIView):
             logger.warning(
                 "Webhook: Payment not found for reference %s", reference)
             return False
-        return finalize_payment(payment, data)
+        try:
+            return finalize_payment(payment, data)
+        except (StockUnavailableAtPayment, CheckoutSessionClosed) as exc:
+            return handle_payment_failure_after_charge(payment, str(exc))
 
     def _handle_charge_failed(self, data: dict) -> bool:
         reference = data.get('reference')

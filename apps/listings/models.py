@@ -4,7 +4,7 @@ from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 from django.core.validators import MinValueValidator
 from django.utils.text import slugify
-from django.db.models import F
+from django.db.models import F, Q
 
 from apps.categories.models import Category
 from apps.store.models import Store
@@ -55,6 +55,12 @@ class Listing(models.Model):
         max_length=3, default="USD", help_text=_("Currency code (USD as base)"))
     price_unit = models.CharField(max_length=30, blank=True)
     negotiable = models.BooleanField(default=False)
+    min_order_quantity = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)]
+    )
+    available_quantity = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(0)]
+    )
 
     location = models.CharField(max_length=200)
     country = models.CharField(max_length=100, blank=True)
@@ -112,6 +118,16 @@ class Listing(models.Model):
             models.Index(fields=["-published_at"]),
             models.Index(fields=["user", "status"]),
             models.Index(fields=["country", "state_province", "city"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                check=Q(min_order_quantity__gte=1),
+                name="listing_min_order_quantity_gte_1",
+            ),
+            models.CheckConstraint(
+                check=Q(available_quantity__isnull=True) | Q(available_quantity__gte=0),
+                name="listing_available_quantity_non_negative",
+            ),
         ]
 
     def __str__(self):

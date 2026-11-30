@@ -139,6 +139,16 @@ class RequestQuoteInChatSerializer(serializers.Serializer):
         required=False, allow_blank=True)
     notes = serializers.CharField(required=False, allow_blank=True)
 
+    def validate(self, attrs):
+        listing = self.context.get("listing")
+        if listing is not None:
+            from apps.listings.inventory import validate_quantity
+
+            validate_quantity(
+                listing, attrs.get("quantity", 1), attrs.get("purchase_type")
+            )
+        return attrs
+
 
 class RequestChangesSerializer(serializers.Serializer):
     """Buyer requests changes to a quote."""
