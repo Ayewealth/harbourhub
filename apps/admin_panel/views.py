@@ -781,7 +781,7 @@ class AdminMarkPayoutPaidView(APIView):
     )
     def post(self, request, pk):
         from apps.financials.models import Payout
-        from apps.financials.services import settle_payout
+        from apps.financials.services import settle_payout_once
 
         payout = get_object_or_404(Payout, pk=pk)
 
@@ -813,12 +813,19 @@ class AdminMarkPayoutPaidView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        payout = settle_payout(
+        payout, settled = settle_payout_once(
             payout,
             settled_by=request.user,
             settlement_reference=serializer.validated_data['settlement_reference'],
             receipt_url=serializer.validated_data['receipt_url'],
         )
+        if not settled:
+            # Another request settled this row between our status guard and
+            # the locked re-check; do not notify or log a second settlement.
+            return Response(
+                {'error': 'Payout already marked as paid.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         from apps.notifications.utils import notify_payout_processed
         notify_payout_processed(payout)

@@ -326,14 +326,18 @@ def allocate_payout(payout):
 
 
 @transaction.atomic
-def settle_payout(payout, *, settled_by=None, settlement_reference=None,
-                  receipt_url=None):
-    """Mark a payout paid and settle only its allocations."""
+def settle_payout_once(payout, *, settled_by=None, settlement_reference=None,
+                       receipt_url=None):
+    """Settle a payout, returning ``(payout, settled)``.
+
+    ``settled`` is False when the locked row was already PAID, so callers with
+    side effects (notifications, audit logs) can skip a no-op.
+    """
     from .models import Payout, VendorEarning, VendorWallet, WalletTransaction
 
     payout = Payout.objects.select_for_update().get(pk=payout.pk)
     if payout.status == Payout.Status.PAID:
-        return payout
+        return payout, False
 
     if payout.status == Payout.Status.FAILED:
         # A late ``transfer.success`` after we refunded means the money did
@@ -396,6 +400,21 @@ def settle_payout(payout, *, settled_by=None, settlement_reference=None,
         payout.receipt_url = receipt_url
         update_fields.append("receipt_url")
     payout.save(update_fields=update_fields)
+    return payout, True
+
+
+def settle_payout(payout, *, settled_by=None, settlement_reference=None,
+                  receipt_url=None):
+    """Mark a payout paid and settle only its allocations.
+
+    Keeps the public return value (a ``Payout``) for existing callers.
+    """
+    payout, _ = settle_payout_once(
+        payout,
+        settled_by=settled_by,
+        settlement_reference=settlement_reference,
+        receipt_url=receipt_url,
+    )
     return payout
 
 
@@ -455,7 +474,18 @@ def fail_payout(payout, reason: str):
     payout.allocations.all().delete()
     payout.status = Payout.Status.FAILED
     payout.failure_reason = reason
-    payout.save(update_fields=['status', 'failure_reason'])
+    update_fields = ['status', 'failure_reason']
+    if was_paid:
+        # Proof from the reversed settlement must not survive on a failed
+        # payout: vendors can see it and manual correction is disallowed.
+        payout.settlement_reference = ""
+        payout.receipt_url = ""
+        payout.paid_by = None
+        payout.paid_at = None
+        update_fields += [
+            'settlement_reference', 'receipt_url', 'paid_by', 'paid_at'
+        ]
+    payout.save(update_fields=update_fields)
 
     WalletTransaction.objects.create(
         wallet=wallet,
