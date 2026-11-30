@@ -18,6 +18,7 @@ from .serializers import (
     ReportedContentCreateSerializer,
     AdminActionLogSerializer,
     AdminOrderListSerializer,
+    AdminMarkPayoutPaidSerializer,
     PublicPlatformConfigSerializer,
 )
 from .permissions import IsDashboardStaff
@@ -768,10 +769,14 @@ class AdminMarkPayoutPaidView(APIView):
     admin_require_manage = True
 
     @extend_schema(
-        request=None,
+        request=AdminMarkPayoutPaidSerializer,
         responses={
             200: inline_serializer(name='AdminMarkPayoutPaidResponse', fields={'message': serializers.CharField()}),
-            400: inline_serializer(name='AdminMarkPayoutPaidError', fields={'error': serializers.CharField()})
+            400: inline_serializer(name='AdminMarkPayoutPaidError', fields={
+                'error': serializers.CharField(required=False),
+                'settlement_reference': serializers.CharField(required=False),
+                'receipt_url': serializers.CharField(required=False),
+            })
         }
     )
     def post(self, request, pk):
@@ -780,9 +785,26 @@ class AdminMarkPayoutPaidView(APIView):
 
         payout = get_object_or_404(Payout, pk=pk)
 
+        serializer = AdminMarkPayoutPaidSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
         if payout.status == Payout.Status.PAID:
             return Response(
                 {'error': 'Payout already marked as paid.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if payout.status == Payout.Status.FAILED:
+            return Response(
+                {'error': 'Failed payouts must be re-requested.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if payout.status not in (
+            Payout.Status.REQUESTED,
+            Payout.Status.PROCESSING,
+            Payout.Status.FROZEN,
+        ):
+            return Response(
+                {'error': 'Payout cannot be marked paid from this status.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
         if not payout.allocations.exists():
@@ -791,15 +813,24 @@ class AdminMarkPayoutPaidView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        settle_payout(payout)
+        payout = settle_payout(
+            payout,
+            settled_by=request.user,
+            settlement_reference=serializer.validated_data['settlement_reference'],
+            receipt_url=serializer.validated_data['receipt_url'],
+        )
 
         from apps.notifications.utils import notify_payout_processed
         notify_payout_processed(payout)
 
         AdminActionLog.log_action(
             admin_user=request.user,
-            action_type='payout_marked_paid',
-            description=f"Manually marked payout #{payout.pk} as paid.",
+            action_type=AdminActionLog.ActionType.PAYOUT_MARKED_PAID,
+            description=(
+                f"Manually marked payout #{payout.pk} as paid. "
+                f"Bank reference {payout.settlement_reference}; "
+                f"proof {payout.receipt_url}."
+            ),
         )
 
         return Response({'message': 'Payout marked as paid.'})

@@ -73,7 +73,7 @@ urlpatterns = router.urls + [
     path('payments/stats/', AdminPaymentStatsView.as_view()),
     path('payments/payouts/', AdminPayoutListView.as_view()),
     path('payments/payouts/<int:pk>/mark-paid/',
-         AdminMarkPayoutPaidView.as_view()),
+         AdminMarkPayoutPaidView.as_view(), name='admin-mark-payout-paid'),
 
     # Reports/Analytics
     path('reports/stats/', AdminReportStatsView.as_view()),

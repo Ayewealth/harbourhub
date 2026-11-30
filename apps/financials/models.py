@@ -216,6 +216,17 @@ class Payout(models.Model):
     )
     failure_reason = models.TextField(blank=True)
     receipt_url = models.URLField(blank=True)
+    settlement_reference = models.CharField(
+        max_length=100, blank=True, default=""
+    )
+    paid_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="settled_payouts",
+    )
+    paid_at = models.DateTimeField(null=True, blank=True)
     processed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)

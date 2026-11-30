@@ -80,11 +80,13 @@ class PayoutSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
             'bank_account', 'bank_account_details',
             'destination', 'account_number',
             'reference', 'failure_reason', 'receipt_url',
+            'settlement_reference', 'paid_by', 'paid_at',
             'processed_at', 'created_at',
         )
         read_only_fields = (
             'id', 'status', 'reference', 'failure_reason',
-            'receipt_url', 'processed_at', 'created_at',
+            'receipt_url', 'settlement_reference', 'paid_by', 'paid_at',
+            'processed_at', 'created_at',
         )
 
 

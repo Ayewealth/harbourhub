@@ -326,7 +326,8 @@ def allocate_payout(payout):
 
 
 @transaction.atomic
-def settle_payout(payout):
+def settle_payout(payout, *, settled_by=None, settlement_reference=None,
+                  receipt_url=None):
     """Mark a payout paid and settle only its allocations."""
     from .models import Payout, VendorEarning, VendorWallet, WalletTransaction
 
@@ -385,7 +386,16 @@ def settle_payout(payout):
 
     payout.status = Payout.Status.PAID
     payout.processed_at = timezone.now()
-    payout.save(update_fields=['status', 'processed_at'])
+    payout.paid_at = timezone.now()
+    payout.paid_by = settled_by
+    update_fields = ["status", "processed_at", "paid_at", "paid_by"]
+    if settlement_reference is not None:
+        payout.settlement_reference = settlement_reference
+        update_fields.append("settlement_reference")
+    if receipt_url is not None:
+        payout.receipt_url = receipt_url
+        update_fields.append("receipt_url")
+    payout.save(update_fields=update_fields)
     return payout
 
 

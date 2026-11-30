@@ -173,6 +173,7 @@ class AdminActionLog(models.Model):
 
         # Payments
         PAYOUT_RESTORED = 'payout_restored', _('Payout Funds Restored')
+        PAYOUT_MARKED_PAID = 'payout_marked_paid', _('Payout Marked Paid')
 
     admin_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
     action_type = models.CharField(

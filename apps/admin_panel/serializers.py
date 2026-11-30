@@ -162,9 +162,15 @@ class AdminPayoutSerializer(serializers.ModelSerializer):
             'bank_account_name', 'bank_account_number',
             'bank_name', 'bank_code', 'reference',
             'failure_reason', 'receipt_url', 'processed_at',
+            'settlement_reference', 'paid_by', 'paid_at',
             'created_at', 'updated_at',
         )
         read_only_fields = fields
+
+
+class AdminMarkPayoutPaidSerializer(serializers.Serializer):
+    settlement_reference = serializers.CharField(max_length=100)
+    receipt_url = serializers.URLField()
 
 
 class AdminActionLogSerializer(serializers.ModelSerializer):
