@@ -8,6 +8,8 @@ from django.conf import settings
 from django.utils import timezone
 import logging
 
+from apps.notifications.email import send_pref_email
+
 logger = logging.getLogger(__name__)
 
 
@@ -36,20 +38,16 @@ class EmailService:
             # Render HTML template
             html_content = render_to_string('emails/welcome.html', context)
 
-            # Create email
-            email = EmailMultiAlternatives(
-                subject=subject,
-                body=f"Welcome to {settings.SITE_NAME}!\n\nYour account has been successfully created.",
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                to=[user.email],
+            sent = send_pref_email(
+                user,
+                subject,
+                f"Welcome to {settings.SITE_NAME}!\n\nYour account has been successfully created.",
+                html_body=html_content,
+                event_key="marketing_email",
             )
-            email.attach_alternative(html_content, "text/html")
-
-            # Send email
-            email.send()
-
-            logger.info(f"Welcome email sent to {user.email}")
-            return True
+            if sent:
+                logger.info(f"Welcome email sent to {user.email}")
+            return sent
 
         except Exception as e:
             logger.error(
@@ -199,21 +197,17 @@ class EmailService:
             You can now log in with your new password at: {context['login_url']}
             """
 
-            # Create email
-            email = EmailMultiAlternatives(
-                subject=subject,
-                body=text_content,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                to=[user.email],
+            sent = send_pref_email(
+                user,
+                subject,
+                text_content,
+                html_body=html_content,
+                event_key="verification_approved",
             )
-            email.attach_alternative(html_content, "text/html")
-
-            # Send email
-            email.send()
-
-            logger.info(
-                f"Password reset confirmation email sent to {user.email}")
-            return True
+            if sent:
+                logger.info(
+                    f"Password reset confirmation email sent to {user.email}")
+            return sent
 
         except Exception as e:
             logger.error(
@@ -261,21 +255,17 @@ class EmailService:
             You can view and reply to this inquiry at: {context['inquiry_url']}
             """
 
-            # Create email
-            email = EmailMultiAlternatives(
-                subject=subject,
-                body=text_content,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                to=[inquiry.to_user.email],
+            sent = send_pref_email(
+                inquiry.to_user,
+                subject,
+                text_content,
+                html_body=html_content,
+                event_key="new_inquiry",
             )
-            email.attach_alternative(html_content, "text/html")
-
-            # Send email
-            email.send()
-
-            logger.info(
-                f"Inquiry notification email sent to {inquiry.to_user.email}")
-            return True
+            if sent:
+                logger.info(
+                    f"Inquiry notification email sent to {inquiry.to_user.email}")
+            return sent
 
         except Exception as e:
             logger.error(

@@ -566,15 +566,29 @@ class UserPreferenceSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         )
-        read_only_fields = ('id', 'created_at', 'updated_at')
+        read_only_fields = (
+            'id',
+            'created_at',
+            'updated_at',
+            'email_newsletter',
+            'email_promotions',
+            'email_order_updates',
+            'email_unsubscribe_all',
+        )
 
-    def validate(self, attrs):
-        # If unsubscribe_all is True, turn off all other email prefs
-        if attrs.get('email_unsubscribe_all'):
-            attrs['email_newsletter'] = False
-            attrs['email_promotions'] = False
-            attrs['email_order_updates'] = False
-        return attrs
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        from apps.notifications.models import NotificationPreference
+
+        marketing = NotificationPreference.objects.filter(
+            user_id=instance.user_id,
+            category=NotificationPreference.Category.MARKETING,
+        ).first()
+        data["email_newsletter"] = bool(marketing and marketing.email)
+        data["email_promotions"] = bool(marketing and marketing.email)
+        data["email_unsubscribe_all"] = not bool(marketing and marketing.email)
+        data["email_order_updates"] = True  # transactional email is forced on
+        return data
 
 
 class TwoFactorStatusSerializer(serializers.Serializer):

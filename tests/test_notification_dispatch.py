@@ -96,10 +96,10 @@ def test_opted_out_user_gets_a_skipped_row(settings):
 
     order = OrderFactory()
     OrderItemFactory(order=order)
-    NotificationPreference.objects.create(
+    NotificationPreference.objects.update_or_create(
         user=order.buyer,
         category=NotificationPreference.Category.TRANSACTIONAL,
-        sms=False,
+        defaults={"sms": False},
     )
 
     notify_order_paid(order)

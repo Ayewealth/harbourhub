@@ -3,6 +3,9 @@ from django.core.mail import send_mail
 from django.conf import settings
 
 from apps.accounts.models import VerificationRequest
+from apps.notifications.email import send_pref_email
+from apps.notifications.utils import _admin_recipients
+
 from .models import ReportedContent
 
 
@@ -19,13 +22,8 @@ def notify_admins_of_new_report(report_id):
             f"Description: {report.description or 'N/A'}\n\n"
             f"Reported by: {report.reported_by.email}"
         )
-        send_mail(
-            subject,
-            message,
-            settings.DEFAULT_FROM_EMAIL,
-            [settings.ADMIN_EMAIL],
-            fail_silently=True,
-        )
+        for admin in list(_admin_recipients()):
+            send_pref_email(admin, subject, message, event_key="new_inquiry")
     except ReportedContent.DoesNotExist:
         pass
 
@@ -44,8 +42,14 @@ def send_verification_decision_email(verification_id):
             message += "Your verification request has been approved! 🎉"
         else:
             message += f"Your verification request has been rejected.\n\nNotes: {verification.admin_notes or 'N/A'}"
-        send_mail(subject, message, settings.DEFAULT_FROM_EMAIL,
-                  [verification.user.email])
+        event_key = (
+            "verification_approved"
+            if verification.status == VerificationRequest.Status.APPROVED
+            else "verification_rejected"
+        )
+        send_pref_email(
+            verification.user, subject, message, event_key=event_key
+        )
     except VerificationRequest.DoesNotExist:
         pass
 

@@ -1,17 +1,55 @@
 from django.conf import settings
+from django.core.signing import BadSignature
+from django.http import HttpResponse
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import extend_schema, inline_serializer
+from drf_spectacular.utils import OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import generics, permissions, status, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.utils import timezone
 
+from .email import read_unsubscribe_token
 from .models import Notification, NotificationPreference, PushSubscription
 from .serializers import (
     NotificationPreferenceSerializer,
     NotificationSerializer,
     PushSubscriptionSerializer,
 )
+
+
+class UnsubscribeView(APIView):
+    permission_classes = []
+
+    @extend_schema(responses={
+        200: OpenApiResponse(description="HTML unsubscribe confirmation."),
+        400: inline_serializer(name='UnsubscribeError', fields={
+            'error': serializers.CharField(),
+        }),
+    })
+    def get(self, request):
+        token = request.query_params.get("token", "")
+        try:
+            data = read_unsubscribe_token(token)
+        except BadSignature:
+            return Response({"error": "Invalid or expired unsubscribe link."}, status=400)
+
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        user = User.objects.filter(pk=data["user_id"]).first()
+        if user is None:
+            return Response({"error": "Invalid or expired unsubscribe link."}, status=400)
+
+        pref, _ = NotificationPreference.objects.get_or_create(
+            user=user,
+            category=NotificationPreference.Category.MARKETING,
+        )
+        pref.email = False
+        pref.save(update_fields=["email"])
+        return HttpResponse(
+            "<!doctype html><title>Unsubscribed</title>"
+            "<p>You have been unsubscribed from marketing emails.</p>",
+            content_type="text/html",
+        )
 
 
 class NotificationListView(generics.ListAPIView):

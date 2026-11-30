@@ -1,8 +1,9 @@
 # apps/accounts/tasks.py
 import logging
 from celery import shared_task
-from django.conf import settings
-from django.core.mail import send_mail
+
+from apps.notifications.email import send_pref_email
+from apps.notifications.utils import _admin_recipients
 
 from .models import PasswordResetToken, User, VerificationRequest
 from .emails import EmailService
@@ -72,12 +73,12 @@ def notify_admins_verification_request(request_id, user_email):
             f"View in admin panel for review."
         )
 
-        admin_emails = list(User.objects.filter(
-            is_staff=True).values_list('email', flat=True))
-        if admin_emails:
-            send_mail(subject, message,
-                      settings.DEFAULT_FROM_EMAIL, admin_emails)
+        admins = list(_admin_recipients())
+        for admin in admins:
+            send_pref_email(
+                admin, subject, message, event_key="verification_approved"
+            )
 
-        return f"Sent notification to {len(admin_emails)} admin(s)"
+        return f"Sent notification to {len(admins)} admin(s)"
     except VerificationRequest.DoesNotExist:
         return "Verification request not found"

@@ -11,6 +11,7 @@ from .views import (
     PushSubscriptionListCreateView,
     PushSubscriptionDeleteView,
     PushPublicKeyView,
+    UnsubscribeView,
 )
 
 urlpatterns = [
@@ -28,6 +29,7 @@ urlpatterns = [
          name='push-subscription-delete'),
     path('push/public-key/', PushPublicKeyView.as_view(),
          name='push-public-key'),
+    path('unsubscribe/', UnsubscribeView.as_view(), name='notification-unsubscribe'),
     path('<int:pk>/read/', NotificationMarkReadView.as_view(),
          name='notification-mark-read'),
     path('read-all/', NotificationMarkAllReadView.as_view(),

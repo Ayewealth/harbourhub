@@ -6,6 +6,7 @@ from django.conf import settings
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.notifications.email import send_pref_email
 from apps.notifications.utils import notify_inquiry_replied, notify_new_inquiry
 
 from .models import Inquiry, InquiryReply
@@ -42,15 +43,17 @@ def send_inquiry_notification_task(inquiry_id: int):
     html_body = render_to_string("emails/inquiry_notification.html", context)
     text_body = f"New inquiry about {inquiry.listing.title}. Visit {context['inquiry_url']} to reply."
 
-    to_email = inquiry.to_user.email if inquiry.to_user and inquiry.to_user.email else None
-    if not to_email:
+    if not inquiry.to_user or not inquiry.to_user.email:
         return
 
-    msg = EmailMultiAlternatives(
-        subject, text_body, settings.DEFAULT_FROM_EMAIL, [to_email])
-    msg.attach_alternative(html_body, "text/html")
     try:
-        msg.send(fail_silently=False)
+        send_pref_email(
+            inquiry.to_user,
+            subject,
+            text_body,
+            html_body=html_body,
+            event_key="new_inquiry",
+        )
     except Exception:
         # don't re-raise to avoid Celery retry storms; log in production
         pass
@@ -71,8 +74,6 @@ def send_reply_notification_task(reply_id: int):
     notify_inquiry_replied(reply.inquiry)
 
     inquiry = reply.inquiry
-    # decide recipient: if inquirer is a registered user, use their email, otherwise use contact_email
-    to_email = inquiry.from_user.email if inquiry.from_user and inquiry.from_user.email else inquiry.contact_email
 
     context = {
         "reply": reply,
@@ -87,11 +88,25 @@ def send_reply_notification_task(reply_id: int):
     html_body = render_to_string("emails/reply_notification.html", context)
     text_body = f"A reply was posted to your inquiry about {inquiry.listing.title}. Visit {context['conversation_url']}."
 
-    if not to_email:
+    if inquiry.from_user and inquiry.from_user.email:
+        try:
+            send_pref_email(
+                inquiry.from_user,
+                subject,
+                text_body,
+                html_body=html_body,
+                event_key="inquiry_replied",
+            )
+        except Exception:
+            pass
+        return
+
+    if not inquiry.contact_email:
         return
 
     msg = EmailMultiAlternatives(
-        subject, text_body, settings.DEFAULT_FROM_EMAIL, [to_email])
+        subject, text_body, settings.DEFAULT_FROM_EMAIL,
+        [inquiry.contact_email])
     msg.attach_alternative(html_body, "text/html")
     try:
         msg.send(fail_silently=False)
