@@ -2,8 +2,6 @@
 from django.contrib.auth import get_user_model
 from rest_framework import permissions
 
-from apps.accounts.models import User
-
 from .constants import StaffRole
 from .models import AdminProfile, RolePermission
 

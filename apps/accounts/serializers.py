@@ -10,16 +10,6 @@ from drf_spectacular.utils import extend_schema_field
 from .models import User, PasswordResetToken, VerificationRequest, OneTimePassword, DeliveryDetail, UserPreference, UserTwoFactor, UserSession
 
 
-from django.contrib.auth.password_validation import validate_password
-from rest_framework import serializers
-from django.utils import timezone
-
-
-from django.contrib.auth.password_validation import validate_password
-from rest_framework import serializers
-from django.utils import timezone
-
-
 class UserRegistrationSerializer(serializers.ModelSerializer):
     """Serializer for user registration (password optional if OTP verified)."""
 

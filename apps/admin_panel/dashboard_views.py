@@ -4,8 +4,6 @@ from rest_framework import generics, permissions, status, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import User
-
 from .auth import (
     HasAdminModulePermission,
     can_edit_dashboard_matrix,
@@ -134,7 +132,7 @@ class InviteAdminView(APIView):
                 }
             ),
         ],
-        description=f"""
+        description="""
 Invite a new or existing user as a dashboard admin.
 
 **Available staff roles:**
