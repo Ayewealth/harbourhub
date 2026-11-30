@@ -37,7 +37,13 @@ def finalize_payment(payment, gateway_payload: dict):
     if payment.status == Payment.Status.SUCCESS:
         return False
 
-    checkout_session = payment.checkout_session
+    # Lock the session row so an expiry that holds the lock must commit before
+    # this charge is judged; never trust a stale cached relation here.
+    checkout_session = None
+    if payment.checkout_session_id is not None:
+        checkout_session = CheckoutSession.objects.select_for_update().get(
+            pk=payment.checkout_session_id
+        )
     if checkout_session and checkout_session.status in (
         CheckoutSession.Status.EXPIRED,
         CheckoutSession.Status.CANCELLED,

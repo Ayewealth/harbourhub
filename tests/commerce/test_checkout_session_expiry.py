@@ -1,6 +1,8 @@
 from datetime import timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from django_celery_beat.models import PeriodicTask
@@ -113,6 +115,50 @@ def test_finalize_payment_rejects_closed_checkout_session(status):
     order.refresh_from_db()
     assert payment.status == Payment.Status.PENDING
     assert order.status == Order.Status.PENDING_PAYMENT
+
+
+@pytest.mark.django_db
+def test_finalize_payment_uses_committed_session_state_not_cached_relation():
+    order = OrderFactory()
+    payment = PaymentFactory(
+        checkout_session=order.checkout_session,
+        buyer=order.checkout_session.buyer,
+        amount=order.total_amount,
+    )
+    payment = Payment.objects.select_related("checkout_session").get(pk=payment.pk)
+    assert payment.checkout_session.status == CheckoutSession.Status.PENDING
+
+    CheckoutSession.objects.filter(pk=payment.checkout_session_id).update(
+        status=CheckoutSession.Status.EXPIRED
+    )
+    # The cached relation still says PENDING; finalization must not trust it.
+    assert payment.checkout_session.status == CheckoutSession.Status.PENDING
+
+    with pytest.raises(CheckoutSessionClosed):
+        finalize_payment(payment, {"amount": int(payment.amount * 100)})
+
+    payment.refresh_from_db()
+    assert payment.status == Payment.Status.PENDING
+
+
+@pytest.mark.django_db
+def test_finalize_payment_locks_checkout_session_row():
+    order = OrderFactory()
+    payment = PaymentFactory(
+        checkout_session=order.checkout_session,
+        buyer=order.checkout_session.buyer,
+        amount=order.total_amount,
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        finalize_payment(payment, {"amount": int(payment.amount * 100)})
+
+    locked_session_queries = [
+        query["sql"]
+        for query in queries.captured_queries
+        if "checkout_sessions" in query["sql"] and "FOR UPDATE" in query["sql"]
+    ]
+    assert locked_session_queries, "finalize_payment must lock the checkout session row"
 
 
 @pytest.mark.django_db
