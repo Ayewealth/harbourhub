@@ -27,9 +27,8 @@ def test_retry_rejects_cancelled_session_with_error_body():
     )
 
     assert response.status_code == 400
-    assert response.data == {
-        "error": "This checkout session can no longer be retried."
-    }
+    assert response.data["code"] == "checkout_session_cancelled"
+    assert response.data["error"]
 
 
 @pytest.mark.django_db
@@ -48,7 +47,10 @@ def test_retry_rejects_successful_payment_with_error_body():
     )
 
     assert response.status_code == 400
-    assert response.data == {"error": "Payment already successful."}
+    assert response.data == {
+        "error": "Payment already successful.",
+        "code": "checkout_session_paid",
+    }
 
 
 @pytest.mark.django_db

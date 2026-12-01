@@ -391,7 +391,58 @@ class OrderItemSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
         return None
 
 
-class OrderSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
+class CheckoutSessionSummaryMixin:
+    """Read-only checkout session summary shared by order serializers.
+
+    Reads the select_related session and the ``session_order_count`` annotation
+    (see ``with_checkout_session_summary``) so list pages stay free of N+1
+    queries. Every value is null when the order has no checkout session.
+    """
+
+    def _session(self, obj):
+        if obj.checkout_session_id is None:
+            return None
+        return obj.checkout_session
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_checkout_session_status(self, obj):
+        session = self._session(obj)
+        return session.status if session else None
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_checkout_session_expires_at(self, obj):
+        session = self._session(obj)
+        if session is None or session.expires_at is None:
+            return None
+        return serializers.DateTimeField().to_representation(session.expires_at)
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_checkout_session_total(self, obj):
+        session = self._session(obj)
+        return str(money(session.total_amount)) if session else None
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_checkout_session_order_count(self, obj):
+        session = self._session(obj)
+        if session is None:
+            return None
+        annotated = getattr(obj, "session_order_count", None)
+        if annotated is not None:
+            return annotated
+        return session.orders.count()
+
+
+CHECKOUT_SESSION_SUMMARY_FIELDS = (
+    "checkout_session_status",
+    "checkout_session_expires_at",
+    "checkout_session_total",
+    "checkout_session_order_count",
+)
+
+
+class OrderSerializer(
+    CheckoutSessionSummaryMixin, CurrencyConverterMixin, serializers.ModelSerializer
+):
     monetary_fields = [
         "subtotal", "delivery_fee", "escrow_fee", "commission_amount",
         "total_amount",
@@ -399,6 +450,10 @@ class OrderSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
 
     order_id = serializers.IntegerField(source="id", read_only=True)
     checkout_session_id = serializers.IntegerField(read_only=True, allow_null=True)
+    checkout_session_status = serializers.SerializerMethodField()
+    checkout_session_expires_at = serializers.SerializerMethodField()
+    checkout_session_total = serializers.SerializerMethodField()
+    checkout_session_order_count = serializers.SerializerMethodField()
     activities = OrderActivitySerializer(many=True, read_only=True)
     order_items = OrderItemSerializer(source='items', many=True, read_only=True)
     store_name = serializers.CharField(source="store.name", read_only=True)
@@ -412,6 +467,7 @@ class OrderSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
             "order_id",
             "order_number",
             "checkout_session_id",
+            *CHECKOUT_SESSION_SUMMARY_FIELDS,
             "buyer",
             "seller",
             "store",
@@ -441,6 +497,7 @@ class OrderSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
         )
         read_only_fields = (
             "id", "order_id", "order_number", "checkout_session_id",
+            *CHECKOUT_SESSION_SUMMARY_FIELDS,
             "commission_rate", "commission_amount", "created_at", "updated_at",
         )
 
@@ -922,10 +979,16 @@ class AdminOrderTrackingSerializer(OrderTrackingDetailSerializer):
         return notes
 
 
-class OrderListTrackingSummarySerializer(serializers.ModelSerializer):
+class OrderListTrackingSummarySerializer(
+    CheckoutSessionSummaryMixin, serializers.ModelSerializer
+):
     order_id = serializers.IntegerField(source="id", read_only=True)
     id = serializers.IntegerField(read_only=True)
     checkout_session_id = serializers.IntegerField(read_only=True, allow_null=True)
+    checkout_session_status = serializers.SerializerMethodField()
+    checkout_session_expires_at = serializers.SerializerMethodField()
+    checkout_session_total = serializers.SerializerMethodField()
+    checkout_session_order_count = serializers.SerializerMethodField()
     purchase_type = serializers.SerializerMethodField()
     listing_title = serializers.SerializerMethodField()
     seller_name = serializers.CharField(source="store.name", default="")
@@ -941,6 +1004,7 @@ class OrderListTrackingSummarySerializer(serializers.ModelSerializer):
             "order_id",
             "id",
             "checkout_session_id",
+            *CHECKOUT_SESSION_SUMMARY_FIELDS,
             "purchase_type",
             "order_number",
             "listing_title",

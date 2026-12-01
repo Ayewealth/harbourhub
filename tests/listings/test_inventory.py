@@ -20,7 +20,7 @@ from apps.commerce.tasks import reconcile_pending_payments_task
 from apps.commerce.webhooks import PaystackWebhookView
 from apps.listings.filters import ListingFilter
 from apps.listings.inventory import (
-    decrement_stock, restore_order_stock, restore_stock, validate_quantity,
+    InsufficientStock, decrement_stock, restore_order_stock, restore_stock, validate_quantity,
 )
 from apps.listings.models import Listing
 from apps.notifications.models import Notification
@@ -85,10 +85,8 @@ def test_decrement_and_restore_finite_stock():
 def test_decrement_stock_raises_when_stock_disappears():
     listing = ListingFactory(available_quantity=0)
 
-    with pytest.raises(serializers.ValidationError) as exc:
+    with pytest.raises(InsufficientStock):
         decrement_stock(listing, 1)
-
-    assert "insufficient_stock" in str(exc.value)
 
 
 @pytest.mark.django_db

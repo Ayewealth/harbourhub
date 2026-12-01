@@ -8,7 +8,7 @@ from django.utils import timezone
 from apps.financials.services import money, reverse_earning_amount
 from apps.notifications.utils import notify_order_refunded
 
-from ..models import Dispute, Order, OrderActivity, Payment, Refund
+from ..models import CheckoutSession, Dispute, Order, OrderActivity, Payment, Refund
 from ..paystack import initiate_refund
 
 logger = logging.getLogger(__name__)
@@ -257,9 +257,17 @@ def handle_payment_failure_after_charge(payment, reason):
     }
     payment.save(update_fields=["status", "gateway_response"])
 
-    for order in payment.checkout_session.orders.filter(
-        status=Order.Status.PENDING_PAYMENT
-    ):
+    # Close the session in the same transaction as the orders so a retry or a
+    # second charge can never be accepted against a session that cannot settle.
+    session = CheckoutSession.objects.select_for_update().get(
+        pk=payment.checkout_session_id
+    )
+    if session.status == CheckoutSession.Status.PENDING:
+        session.status = CheckoutSession.Status.CANCELLED
+        session.cancelled_at = timezone.now()
+        session.save(update_fields=["status", "cancelled_at"])
+
+    for order in session.orders.filter(status=Order.Status.PENDING_PAYMENT):
         transition(
             order,
             "order_cancelled",

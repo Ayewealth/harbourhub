@@ -4,7 +4,7 @@ import logging
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from django.db import transaction
-from django.db.models import Avg, Count, Prefetch, Q
+from django.db.models import Avg, Count, OuterRef, Prefetch, Q, Subquery
 from django.utils.dateparse import parse_date, parse_datetime
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiExample, inline_serializer
@@ -225,6 +225,20 @@ def paystack_limit_payload(amount_ngn, limit_kobo=None):
         "limit": str(limit_ngn),
         "currency": "NGN",
     }
+
+
+def with_checkout_session_summary(queryset):
+    """Join the session and count its orders once, for the summary fields."""
+    sibling_count = (
+        Order.objects.filter(checkout_session=OuterRef("checkout_session"))
+        .order_by()
+        .values("checkout_session")
+        .annotate(total=Count("pk"))
+        .values("total")
+    )
+    return queryset.select_related("checkout_session").annotate(
+        session_order_count=Subquery(sibling_count)
+    )
 
 
 def order_list_prefetches():
@@ -603,9 +617,9 @@ class OrderListCreateView(generics.ListCreateAPIView):
         if getattr(self, 'swagger_fake_view', False):
             return Order.objects.none()
         user = self.request.user
-        qs = Order.objects.select_related(
+        qs = with_checkout_session_summary(Order.objects.select_related(
             "buyer", "seller", "store"
-        ).prefetch_related(
+        )).prefetch_related(
             *order_list_prefetches()
         ).order_by("-created_at")
         if user.is_staff and self.request.query_params.get("all") == "true":
@@ -621,9 +635,9 @@ class OrderDetailView(generics.RetrieveAPIView):
         if getattr(self, 'swagger_fake_view', False):
             return Order.objects.none()
         user = self.request.user
-        return Order.objects.filter(
+        return with_checkout_session_summary(Order.objects.filter(
             Q(buyer=user) | Q(seller=user)
-        ).select_related("buyer", "seller", "store")
+        ).select_related("buyer", "seller", "store"))
 
     def get_object(self):
         return resolve_order(
@@ -1323,6 +1337,10 @@ class CartItemDetailView(APIView):
             fields={
                 "message": serializers.CharField(),
                 "checkout_session_id": serializers.IntegerField(allow_null=True),
+                "checkout_session_status": serializers.CharField(allow_null=True),
+                "checkout_session_expires_at": serializers.DateTimeField(allow_null=True),
+                "checkout_session_total": serializers.CharField(allow_null=True),
+                "checkout_session_order_count": serializers.IntegerField(allow_null=True),
                 "orders": serializers.ListField(
                     child=inline_serializer(
                         name="CheckoutOrder",
@@ -1593,6 +1611,12 @@ class CheckoutView(APIView):
             {
                 "message": f"{len(orders_created)} order(s) created.",
                 "checkout_session_id": checkout_session.id,
+                "checkout_session_status": checkout_session.status,
+                "checkout_session_expires_at": serializers.DateTimeField().to_representation(
+                    checkout_session.expires_at
+                ),
+                "checkout_session_total": str(money(checkout_session.total_amount)),
+                "checkout_session_order_count": len(orders_created),
                 "orders": [
                     {
                         "order_id": o.id,
@@ -1636,33 +1660,71 @@ class RetryPaymentView(APIView):
             }),
         }
     )
+    @staticmethod
+    def _error(message, code):
+        return Response(
+            {"error": message, "code": code},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    @classmethod
+    def _blocked(cls, session, payment, now):
+        """Return an error Response when this session cannot be retried."""
+        from apps.commerce.models import CheckoutSession, Payment
+
+        if session.status == CheckoutSession.Status.PAID:
+            return cls._error(
+                "This checkout session has already been paid.",
+                "checkout_session_paid",
+            )
+        if session.status == CheckoutSession.Status.CANCELLED:
+            return cls._error(
+                "This checkout session was cancelled and can no longer be retried.",
+                "checkout_session_cancelled",
+            )
+        if session.status == CheckoutSession.Status.EXPIRED or (
+            session.expires_at is not None and session.expires_at <= now
+        ):
+            return cls._error(
+                "This checkout session has expired. Please check out again.",
+                "checkout_session_expired",
+            )
+        if payment.status == Payment.Status.SUCCESS:
+            return cls._error(
+                "Payment already successful.", "checkout_session_paid"
+            )
+        gateway_response = payment.gateway_response or {}
+        if (
+            payment.status
+            in (Payment.Status.REFUNDED, Payment.Status.PARTIALLY_REFUNDED)
+            or payment.refunds.exists()
+            or gateway_response.get("settlement_failure_reason")
+        ):
+            return cls._error(
+                "This payment cannot be retried. A refund is in progress "
+                "or the payment was already settled.",
+                "checkout_session_not_retryable",
+            )
+        return None
+
     def post(self, request, session_id):
         from apps.commerce.models import CheckoutSession, Payment
 
         session = get_object_or_404(
             CheckoutSession, id=session_id, buyer=request.user
         )
-        if session.status in (
-            CheckoutSession.Status.PAID,
-            CheckoutSession.Status.CANCELLED,
-            CheckoutSession.Status.EXPIRED,
-        ):
-            return Response(
-                {"error": "This checkout session can no longer be retried."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         payment = get_object_or_404(
             Payment, checkout_session=session, buyer=request.user
         )
-        if payment.status == Payment.Status.SUCCESS:
-            session.status = CheckoutSession.Status.PAID
-            session.paid_at = payment.paid_at or timezone.now()
-            session.save(update_fields=["status", "paid_at"])
-            return Response(
-                {"error": "Payment already successful."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        blocked = self._blocked(session, payment, timezone.now())
+        if blocked is not None:
+            if payment.status == Payment.Status.SUCCESS and (
+                session.status != CheckoutSession.Status.PAID
+            ):
+                session.status = CheckoutSession.Status.PAID
+                session.paid_at = payment.paid_at or timezone.now()
+                session.save(update_fields=["status", "paid_at"])
+            return blocked
 
         limit_kobo = max_transaction_kobo()
         if (Decimal(limit_kobo) / Decimal("100")) < session.total_amount:
@@ -1673,7 +1735,7 @@ class RetryPaymentView(APIView):
 
         # Generate new reference
         reference = f"PAY-{uuid.uuid4().hex[:16].upper()}"
-        
+
         try:
             paystack_data = initialize_transaction(
                 email=request.user.email,
@@ -1699,22 +1761,39 @@ class RetryPaymentView(APIView):
         if not paystack_data:
             return Response({"error": "Failed to re-initialize payment gateway."}, status=status.HTTP_400_BAD_REQUEST)
 
-        payment.reference = reference
-        payment.authorization_url = paystack_data.get('authorization_url', '')
-        payment.paystack_access_code = paystack_data.get('access_code', '')
-        payment.gateway_response = paystack_data
-        payment.status = Payment.Status.PENDING
-        payment.save(update_fields=[
-            "reference",
-            "authorization_url",
-            "paystack_access_code",
-            "gateway_response",
-            "status",
-        ])
+        # The gateway call took time: a webhook may have finalized, refunded or
+        # closed this payment meanwhile. Re-judge under locks (Payment, then
+        # CheckoutSession, the same order finalize_payment uses) before saving
+        # the new reference, so a settled payment is never rewritten.
+        with transaction.atomic():
+            payment = Payment.objects.select_for_update().get(pk=payment.pk)
+            session = CheckoutSession.objects.select_for_update().get(
+                pk=session.pk
+            )
+            if self._blocked(session, payment, timezone.now()) is not None:
+                logger.warning(
+                    "Retry for checkout session %s abandoned: state changed "
+                    "during gateway call.",
+                    session.pk,
+                )
+                return self._error(
+                    "This checkout session can no longer be retried.",
+                    "checkout_session_not_retryable",
+                )
+            payment.reference = reference
+            payment.authorization_url = paystack_data.get('authorization_url', '')
+            payment.paystack_access_code = paystack_data.get('access_code', '')
+            payment.gateway_response = paystack_data
+            payment.status = Payment.Status.PENDING
+            payment.save(update_fields=[
+                "reference",
+                "authorization_url",
+                "paystack_access_code",
+                "gateway_response",
+                "status",
+            ])
 
         return Response({"authorization_url": payment.authorization_url})
-
-
 
 
 class PaymentVerifyView(APIView):
@@ -1724,6 +1803,7 @@ class PaymentVerifyView(APIView):
         responses={
             200: inline_serializer(name='PaymentVerifyResponse', fields={
                 "status": serializers.CharField(),
+                "code": serializers.CharField(required=False),
                 "message": serializers.CharField(),
                 "checkout_session_id": serializers.IntegerField(allow_null=True),
             }),
@@ -1759,6 +1839,18 @@ class PaymentVerifyView(APIView):
             return Response({
                 "status": "success",
                 "message": "Payment confirmed.",
+                "checkout_session_id": session_id,
+            })
+        if (payment.gateway_response or {}).get("settlement_failure_reason"):
+            # Money was taken but the order could not settle; a refund is
+            # recorded, so the client must not offer a retry.
+            return Response({
+                "status": "refund_pending",
+                "code": "refund_pending",
+                "message": (
+                    "Your payment was received but the order could not be "
+                    "completed. A refund is being processed."
+                ),
                 "checkout_session_id": session_id,
             })
         if payment.status in (Payment.Status.FAILED, Payment.Status.REFUNDED):
@@ -1992,12 +2084,12 @@ class RecentSalesView(generics.ListAPIView):
             
         from apps.commerce.constants import SALES_STATUSES
 
-        return Order.objects.filter(
+        return with_checkout_session_summary(Order.objects.filter(
             store=user.store,
             status__in=SALES_STATUSES
         ).select_related(
             "buyer", "store", "seller"
-        ).prefetch_related(
+        )).prefetch_related(
             *order_list_prefetches()
         ).order_by("-created_at")[:10]  # Return top 10 recent sales
 
@@ -2078,9 +2170,11 @@ class BuyerMyOrdersListView(generics.ListAPIView):
     def get_queryset(self):
         if getattr(self, 'swagger_fake_view', False):
             return Order.objects.none()
-        return Order.objects.filter(buyer=self.request.user).select_related(
+        return with_checkout_session_summary(Order.objects.filter(
+            buyer=self.request.user
+        ).select_related(
             "store", "buyer", "seller"
-        ).prefetch_related(
+        )).prefetch_related(
             "items__listing", "activities"
         ).order_by("-created_at")
 
@@ -2095,11 +2189,11 @@ class SellerStoreOrdersListView(generics.ListAPIView):
     def get_queryset(self):
         if getattr(self, 'swagger_fake_view', False):
             return Order.objects.none()
-        return Order.objects.filter(
+        return with_checkout_session_summary(Order.objects.filter(
             Q(seller=self.request.user) | Q(store__user=self.request.user)
         ).select_related(
             "store", "buyer", "seller"
-        ).prefetch_related(
+        )).prefetch_related(
             "items__listing", "activities"
         ).distinct().order_by("-created_at")
 

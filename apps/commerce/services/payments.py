@@ -5,7 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.financials.services import accrue_earning, money
-from apps.listings.inventory import decrement_stock
+from apps.listings.inventory import InsufficientStock, decrement_stock
 from apps.notifications.utils import notify_order_paid
 
 from ..models import CheckoutSession, Order, OrderActivity, Payment
@@ -74,10 +74,43 @@ def finalize_payment(payment, gateway_payload: dict):
     payment.save(update_fields=["status", "paid_at", "gateway_response"])
 
     if checkout_session:
-        for order in checkout_session.orders.select_for_update():
-            if order.status != Order.Status.PENDING_PAYMENT:
-                continue
+        pending_orders = [
+            order
+            for order in checkout_session.orders.select_for_update().order_by("pk")
+            if order.status == Order.Status.PENDING_PAYMENT
+        ]
+        if not pending_orders:
+            # Nothing left to fulfil (orders were cancelled by a failed
+            # settlement, a seller or an expiry): the charge must be refunded,
+            # never recorded as a successful sale.
+            raise CheckoutSessionClosed(
+                f"Payment {payment.reference} arrived but checkout session "
+                f"{checkout_session.pk} has no orders awaiting payment."
+            )
 
+        # Decrement stock in one deterministic order across the whole session
+        # (listing id), so concurrent sessions sharing listings cannot
+        # deadlock by locking the same rows in opposite orders.
+        buy_items_by_order = {}
+        for order in pending_orders:
+            buy_items_by_order[order.pk] = list(
+                order.items.filter(purchase_type=Order.OrderType.BUY)
+                .exclude(listing__isnull=True)
+                .select_related("listing")
+            )
+        all_buy_items = sorted(
+            (item for items in buy_items_by_order.values() for item in items),
+            key=lambda item: (item.listing_id, item.pk),
+        )
+        for buy_item in all_buy_items:
+            try:
+                decrement_stock(buy_item.listing, buy_item.quantity)
+            except InsufficientStock as exc:
+                raise StockUnavailableAtPayment(str(exc)) from exc
+            buy_item.stock_decremented = True
+            buy_item.save(update_fields=["stock_decremented"])
+
+        for order in pending_orders:
             # Snapshot the commission now: the store rate may change later and
             # must never rewrite the history of a completed sale.
             rate = order.store.commission_rate
@@ -85,21 +118,6 @@ def finalize_payment(payment, gateway_payload: dict):
             order.commission_amount = money(
                 (order.subtotal or Decimal("0.00")) * rate / Decimal("100")
             )
-
-            # Only a paid buy order consumes stock. Hire/lease items are
-            # excluded, and the row lock in decrement_stock serialises buyers.
-            buy_items = list(
-                order.items.filter(purchase_type=Order.OrderType.BUY)
-                .exclude(listing__isnull=True)
-            )
-            for buy_item in buy_items:
-                try:
-                    decrement_stock(buy_item.listing, buy_item.quantity)
-                except Exception as exc:
-                    raise StockUnavailableAtPayment(str(exc)) from exc
-                buy_item.stock_decremented = True
-                buy_item.save(update_fields=["stock_decremented"])
-
             order.status = Order.Status.PAID
             order.save(
                 update_fields=[

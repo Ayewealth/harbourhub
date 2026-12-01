@@ -3,6 +3,10 @@ from django.db.models import F
 from rest_framework import serializers
 
 
+class InsufficientStock(ValueError):
+    """Internal signal: finite stock is lower than the requested quantity."""
+
+
 def _inventory_error(code, message, listing, quantity):
     return serializers.ValidationError({
         "error": message,
@@ -57,11 +61,9 @@ def decrement_stock(listing, quantity):
     if locked.available_quantity is None:
         return locked
     if locked.available_quantity < quantity:
-        raise _inventory_error(
-            "insufficient_stock",
-            "Requested quantity exceeds available stock.",
-            locked,
-            quantity,
+        raise InsufficientStock(
+            f"Insufficient stock for listing {locked.pk}: "
+            f"requested {quantity}, available {locked.available_quantity}."
         )
     type(listing).objects.filter(pk=locked.pk).update(
         available_quantity=F("available_quantity") - quantity
