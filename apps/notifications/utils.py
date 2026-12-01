@@ -151,12 +151,21 @@ def notify_order_cancelled(order, cancelled_by):
     )
 
 
-def notify_order_cancelled_everyone(order, cancelled_by):
+def notify_order_cancelled_everyone(order, cancelled_by, cascade=True):
     """Notify the buyer and the seller of an order, except whoever cancelled it.
 
     Used when a session cascade cancels a sibling order: its seller never took
-    any action and must be told, not only the buyer.
+    any action and must be told, not only the buyer. ``cascade`` is False for
+    the order the actor cancelled directly, which gets the normal wording; only
+    sibling orders say they were cancelled because of another item.
     """
+    if cascade:
+        message = (
+            f"Order #{order.order_number} has been cancelled because "
+            "another item in the same checkout was cancelled."
+        )
+    else:
+        message = f"Order #{order.order_number} has been cancelled."
     for recipient in (order.buyer, order.seller):
         if recipient is None or recipient == cancelled_by:
             continue
@@ -164,10 +173,7 @@ def notify_order_cancelled_everyone(order, cancelled_by):
             recipient=recipient,
             notification_type='order_cancelled',
             title='Order Cancelled',
-            message=(
-                f"Order #{order.order_number} has been cancelled because "
-                "another item in the same checkout was cancelled."
-            ),
+            message=message,
             priority='high',
             action_url=f"/orders/{order.id}",
             action_label="View Order",

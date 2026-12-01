@@ -50,6 +50,7 @@ from .models import (
     OrderItem,
     Payment,
     QuoteRequest,
+    Refund,
     Dispute,
     RentalExtension,
 )
@@ -76,6 +77,7 @@ from .services.orders import (
     transition,
 )
 from .services.delivery import calculate_delivery_fee
+from .services.gateway_response import replace_gateway_response
 
 
 # Cart purchase types use ``rent``; orders expose ``hire`` for the same thing.
@@ -679,9 +681,11 @@ class OrderDetailView(generics.RetrieveAPIView):
                                 message="Order cancelled because another item in the checkout was cancelled.",
                             )
                             transaction.on_commit(
-                                lambda cancelled=cancelled, user=request.user:
+                                lambda cancelled=cancelled, user=request.user,
+                                origin=order:
                                     notify_order_cancelled_everyone(
-                                        cancelled, cancelled_by=user
+                                        cancelled, cancelled_by=user,
+                                        cascade=cancelled.pk != origin.pk,
                                     )
                             )
                         session.status = CheckoutSession.Status.CANCELLED
@@ -989,7 +993,7 @@ class OrderItemExtendRentalView(APIView):
 
         payment.authorization_url = data.get("authorization_url", "")
         payment.paystack_access_code = data.get("access_code", "")
-        payment.gateway_response = data
+        replace_gateway_response(payment, data)
         payment.save(
             update_fields=[
                 "authorization_url",
@@ -1346,6 +1350,7 @@ class CartItemDetailView(APIView):
                 "checkout_session_status": serializers.CharField(allow_null=True),
                 "checkout_session_expires_at": serializers.DateTimeField(allow_null=True),
                 "checkout_session_total": serializers.CharField(allow_null=True),
+                "checkout_session_currency": serializers.CharField(allow_null=True),
                 "checkout_session_order_count": serializers.IntegerField(allow_null=True),
                 "orders": serializers.ListField(
                     child=inline_serializer(
@@ -1588,7 +1593,7 @@ class CheckoutView(APIView):
         except Exception as exc:
             logger.exception("Checkout payment initialisation failed: %s", exc)
             payment.status = Payment.Status.FAILED
-            payment.gateway_response = {"error": str(exc)}
+            replace_gateway_response(payment, {"error": str(exc)})
             payment.save(update_fields=["status", "gateway_response"])
             return Response(
                 {
@@ -1603,7 +1608,7 @@ class CheckoutView(APIView):
 
         payment.authorization_url = paystack_data.get("authorization_url", "")
         payment.paystack_access_code = paystack_data.get("access_code", "")
-        payment.gateway_response = paystack_data
+        replace_gateway_response(payment, paystack_data)
         payment.save(
             update_fields=[
                 "authorization_url",
@@ -1624,6 +1629,7 @@ class CheckoutView(APIView):
                     checkout_session.expires_at
                 ),
                 "checkout_session_total": str(money(checkout_session.total_amount)),
+                "checkout_session_currency": checkout_session.currency,
                 "checkout_session_order_count": len(orders_created),
                 "orders": [
                     {
@@ -1696,6 +1702,28 @@ class RetryPaymentView(APIView):
             )
         return None
 
+    @staticmethod
+    def _self_heal_paid_session(session_id, payment_id):
+        """Mark a still-PENDING session PAID when its payment already succeeded.
+
+        Re-reads both rows under lock (Payment, then CheckoutSession, the
+        finalize order) and never rewrites a cancelled or expired session.
+        """
+        from apps.commerce.models import CheckoutSession, Payment
+
+        with transaction.atomic():
+            payment = Payment.objects.select_for_update().get(pk=payment_id)
+            session = CheckoutSession.objects.select_for_update().get(
+                pk=session_id
+            )
+            if (
+                payment.status == Payment.Status.SUCCESS
+                and session.status == CheckoutSession.Status.PENDING
+            ):
+                session.status = CheckoutSession.Status.PAID
+                session.paid_at = payment.paid_at or timezone.now()
+                session.save(update_fields=["status", "paid_at"])
+
     @extend_schema(
         summary="Retry Payment for an existing checkout session",
         request=None,
@@ -1726,12 +1754,8 @@ class RetryPaymentView(APIView):
         )
         blocked = self._blocked(session, payment, timezone.now())
         if blocked is not None:
-            if payment.status == Payment.Status.SUCCESS and (
-                session.status != CheckoutSession.Status.PAID
-            ):
-                session.status = CheckoutSession.Status.PAID
-                session.paid_at = payment.paid_at or timezone.now()
-                session.save(update_fields=["status", "paid_at"])
+            if payment.status == Payment.Status.SUCCESS:
+                self._self_heal_paid_session(session.pk, payment.pk)
             return blocked
 
         limit_kobo = max_transaction_kobo()
@@ -1791,7 +1815,7 @@ class RetryPaymentView(APIView):
             payment.reference = reference
             payment.authorization_url = paystack_data.get('authorization_url', '')
             payment.paystack_access_code = paystack_data.get('access_code', '')
-            payment.gateway_response = paystack_data
+            replace_gateway_response(payment, paystack_data)
             payment.status = Payment.Status.PENDING
             payment.save(update_fields=[
                 "reference",
@@ -1847,6 +1871,15 @@ class PaymentVerifyView(APIView):
             return Response({
                 "status": "success",
                 "message": "Payment confirmed.",
+                "checkout_session_id": session_id,
+            })
+        if payment.status == Payment.Status.REFUNDED or payment.refunds.filter(
+            status=Refund.Status.PROCESSED
+        ).exists():
+            return Response({
+                "status": "refunded",
+                "code": "refunded",
+                "message": "Your payment has been refunded.",
                 "checkout_session_id": session_id,
             })
         if (payment.gateway_response or {}).get("settlement_failure_reason"):

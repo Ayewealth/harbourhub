@@ -17,6 +17,7 @@ from apps.commerce.paystack import (
     PaystackWebhookRegistrationError,
     register_webhook,
 )
+from apps.commerce.services.gateway_response import unmatched_references
 from apps.commerce.tasks import reconcile_pending_payments_task
 from apps.commerce.webhooks import PaystackWebhookView
 from apps.notifications.models import Notification
@@ -170,7 +171,7 @@ def test_unmatched_charge_with_session_metadata_alerts_admin_without_refunding()
     gateway.assert_not_called()
     payment.refresh_from_db()
     assert payment.status == Payment.Status.PENDING
-    assert payment.gateway_response["unmatched_charge_references"] == [
+    assert unmatched_references(payment.gateway_response) == [
         "PAY-SUPERSEDED"
     ]
     alert = Notification.objects.get(
@@ -193,7 +194,7 @@ def test_unmatched_charge_alert_is_recorded_once():
     PaystackWebhookView()._handle_charge_success(dict(data))
 
     payment.refresh_from_db()
-    assert payment.gateway_response["unmatched_charge_references"] == [
+    assert unmatched_references(payment.gateway_response) == [
         "PAY-SUPERSEDED"
     ]
     assert Notification.objects.filter(

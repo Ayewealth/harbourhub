@@ -411,7 +411,20 @@ class CheckoutSessionSummaryMixin:
     Reads the select_related session and the ``session_order_count`` annotation
     (see ``with_checkout_session_summary``) so list pages stay free of N+1
     queries. Every value is null when the order has no checkout session.
+
+    The session total and order count describe the buyer's whole checkout, so
+    they are served only to the buyer and to staff; a seller sees null and never
+    learns what the buyer spent with other vendors. The total is the amount
+    Paystack charges, in ``checkout_session_currency`` (NGN); it is never
+    converted to the caller's preferred currency.
     """
+
+    def _can_see_session_totals(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            return False
+        return user.pk == obj.buyer_id or bool(user.is_staff)
 
     def _session(self, obj):
         if obj.checkout_session_id is None:
@@ -433,12 +446,21 @@ class CheckoutSessionSummaryMixin:
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_checkout_session_total(self, obj):
         session = self._session(obj)
-        return str(money(session.total_amount)) if session else None
+        if session is None or not self._can_see_session_totals(obj):
+            return None
+        return str(money(session.total_amount))
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_checkout_session_currency(self, obj):
+        session = self._session(obj)
+        if session is None or not self._can_see_session_totals(obj):
+            return None
+        return session.currency
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_checkout_session_order_count(self, obj):
         session = self._session(obj)
-        if session is None:
+        if session is None or not self._can_see_session_totals(obj):
             return None
         annotated = getattr(obj, "session_order_count", None)
         if annotated is not None:
@@ -450,6 +472,7 @@ CHECKOUT_SESSION_SUMMARY_FIELDS = (
     "checkout_session_status",
     "checkout_session_expires_at",
     "checkout_session_total",
+    "checkout_session_currency",
     "checkout_session_order_count",
 )
 
@@ -467,6 +490,7 @@ class OrderSerializer(
     checkout_session_status = serializers.SerializerMethodField()
     checkout_session_expires_at = serializers.SerializerMethodField()
     checkout_session_total = serializers.SerializerMethodField()
+    checkout_session_currency = serializers.SerializerMethodField()
     checkout_session_order_count = serializers.SerializerMethodField()
     activities = OrderActivitySerializer(many=True, read_only=True)
     order_items = OrderItemSerializer(source='items', many=True, read_only=True)
@@ -1010,6 +1034,7 @@ class OrderListTrackingSummarySerializer(
     checkout_session_status = serializers.SerializerMethodField()
     checkout_session_expires_at = serializers.SerializerMethodField()
     checkout_session_total = serializers.SerializerMethodField()
+    checkout_session_currency = serializers.SerializerMethodField()
     checkout_session_order_count = serializers.SerializerMethodField()
     purchase_type = serializers.SerializerMethodField()
     listing_title = serializers.SerializerMethodField()

@@ -46,6 +46,7 @@ def test_checkout_session_summary_fields_are_documented(schema, component):
         "checkout_session_status",
         "checkout_session_expires_at",
         "checkout_session_total",
+        "checkout_session_currency",
         "checkout_session_order_count",
     ):
         assert name in properties

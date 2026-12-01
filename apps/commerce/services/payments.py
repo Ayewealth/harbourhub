@@ -9,6 +9,7 @@ from apps.listings.inventory import InsufficientStock, decrement_stock
 from apps.notifications.utils import notify_order_paid
 
 from ..models import CheckoutSession, Order, OrderActivity, Payment
+from .gateway_response import replace_gateway_response
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def finalize_payment(payment, gateway_payload: dict):
 
     payment.status = Payment.Status.SUCCESS
     payment.paid_at = timezone.now()
-    payment.gateway_response = gateway_payload or {}
+    replace_gateway_response(payment, gateway_payload or {})
     payment.save(update_fields=["status", "paid_at", "gateway_response"])
 
     if checkout_session:

@@ -12,6 +12,11 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 
 from .models import Payment, WebhookEvent
+from .services.gateway_response import (
+    append_unmatched_entry,
+    build_unmatched_entry,
+    unmatched_references,
+)
 from .services.payments import (
     CheckoutSessionClosed,
     StockUnavailableAtPayment,
@@ -183,23 +188,28 @@ class PaystackWebhookView(APIView):
             if payment is None:
                 return False
 
-            response = dict(payment.gateway_response or {})
-            recorded = list(response.get('unmatched_charge_references', []))
-            if reference in recorded:
+            if reference in unmatched_references(payment.gateway_response):
                 return True
-            recorded.append(reference)
-            response['unmatched_charge_references'] = recorded
-            payment.gateway_response = response
+            entry = build_unmatched_entry(reference, data)
+            payment.gateway_response = append_unmatched_entry(
+                payment.gateway_response, entry
+            )
             payment.save(update_fields=['gateway_response'])
 
+            amount_text = (
+                f"{entry['amount']} {entry['currency'] or ''}".strip()
+                if entry['amount'] else "an unknown amount"
+            )
             for admin in _admin_recipients():
                 create_notification(
                     recipient=admin,
                     notification_type='payment_failed',
                     title='Unmatched payment needs a refund',
                     message=(
-                        f"A charge with reference {reference} succeeded for "
-                        f"checkout session {session.pk} but matches no "
+                        f"A charge with reference {reference} for "
+                        f"{amount_text} (customer "
+                        f"{entry['customer_email'] or 'unknown'}) succeeded "
+                        f"for checkout session {session.pk} but matches no "
                         f"current payment (current reference "
                         f"{payment.reference}). Verify it with the gateway "
                         "and refund it manually."

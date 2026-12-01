@@ -9489,6 +9489,9 @@ components:
         checkout_session_total:
           type: string
           nullable: true
+        checkout_session_currency:
+          type: string
+          nullable: true
         checkout_session_order_count:
           type: integer
           nullable: true
@@ -9501,6 +9504,7 @@ components:
           items:
             $ref: '#/components/schemas/CheckoutPayment'
       required:
+      - checkout_session_currency
       - checkout_session_expires_at
       - checkout_session_id
       - checkout_session_order_count
@@ -12507,6 +12511,12 @@ components:
         Reads the select_related session and the ``session_order_count`` annotation
         (see ``with_checkout_session_summary``) so list pages stay free of N+1
         queries. Every value is null when the order has no checkout session.
+
+        The session total and order count describe the buyer's whole checkout, so
+        they are served only to the buyer and to staff; a seller sees null and never
+        learns what the buyer spent with other vendors. The total is the amount
+        Paystack charges, in ``checkout_session_currency`` (NGN); it is never
+        converted to the caller's preferred currency.
       properties:
         id:
           type: integer
@@ -12531,6 +12541,10 @@ components:
           nullable: true
           readOnly: true
         checkout_session_total:
+          type: string
+          nullable: true
+          readOnly: true
+        checkout_session_currency:
           type: string
           nullable: true
           readOnly: true
@@ -12631,6 +12645,7 @@ components:
       - activities
       - buyer
       - carrier
+      - checkout_session_currency
       - checkout_session_expires_at
       - checkout_session_id
       - checkout_session_order_count
@@ -12942,6 +12957,12 @@ components:
         Reads the select_related session and the ``session_order_count`` annotation
         (see ``with_checkout_session_summary``) so list pages stay free of N+1
         queries. Every value is null when the order has no checkout session.
+
+        The session total and order count describe the buyer's whole checkout, so
+        they are served only to the buyer and to staff; a seller sees null and never
+        learns what the buyer spent with other vendors. The total is the amount
+        Paystack charges, in ``checkout_session_currency`` (NGN); it is never
+        converted to the caller's preferred currency.
       properties:
         order_id:
           type: integer
@@ -12963,6 +12984,10 @@ components:
           nullable: true
           readOnly: true
         checkout_session_total:
+          type: string
+          nullable: true
+          readOnly: true
+        checkout_session_currency:
           type: string
           nullable: true
           readOnly: true
@@ -13022,6 +13047,7 @@ components:
           readOnly: true
       required:
       - carrier
+      - checkout_session_currency
       - checkout_session_expires_at
       - checkout_session_id
       - checkout_session_order_count
