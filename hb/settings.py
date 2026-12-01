@@ -402,6 +402,10 @@ SPECTACULAR_SETTINGS = {
     "VERSION": config("API_VERSION", default="1.0.0"),
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "apps.core.schema_hooks.mark_deprecated_fields",
+    ],
     "CONTACT": {
         "name": "Harbour Hub",
         "url": "https://harbourhubglobal.com",

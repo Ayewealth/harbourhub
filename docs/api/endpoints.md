@@ -246,7 +246,7 @@
 | POST | `/notifications/push/subscriptions/` | `notifications_push_subscriptions_create` | — | Bearer JWT | `PushSubscriptionCreateRequest` | 201 | — |
 | DELETE | `/notifications/push/subscriptions/{id}/` | `notifications_push_subscriptions_destroy` | — | Bearer JWT | — | 204 | — |
 | POST | `/notifications/read-all/` | `notifications_read_all_create` | Mark all notifications as read. | Bearer JWT | — | 200 | — |
-| GET | `/notifications/unsubscribe/` | `notifications_unsubscribe_retrieve` | — | Bearer JWT | — | 200 | 400 |
+| GET | `/notifications/unsubscribe/` | `notifications_unsubscribe_retrieve` | — | Public | — | 200 | 400 |
 | DELETE | `/notifications/{id}/` | `notifications_destroy` | Delete a single notification. | Bearer JWT | — | 204 | 404 |
 | POST | `/notifications/{id}/read/` | `notifications_read_create` | Mark a single notification as read. | Bearer JWT | — | 200 | 404 |
 
@@ -358,7 +358,7 @@
 | DELETE | `/admin-panel/verifications/{id}/` | `admin_panel_verifications_destroy` | Admin moderation for verification requests. | Bearer JWT | — | 204 | — |
 | POST | `/admin-panel/verifications/{id}/approve/` | `admin_panel_verifications_approve_create` | Approve verification request | Bearer JWT | `VerificationRequestRequest` | 200 | — |
 | POST | `/admin-panel/verifications/{id}/reject/` | `admin_panel_verifications_reject_create` | Reject verification request | Bearer JWT | `VerificationRequestRequest` | 200 | — |
-| POST | `/admin-panel/webhooks/paystack/register/` | `admin_panel_webhooks_paystack_register_create` | — | Bearer JWT | `WebhookRegistrationRequestRequest` | 201 | 400 |
+| POST | `/admin-panel/webhooks/paystack/register/` | `admin_panel_webhooks_paystack_register_create` | Unverified against live Paystack; the Dashboard is authoritative. | Bearer JWT | `WebhookRegistrationRequestRequest` | 201 | 400, 502 |
 
 ## analytics
 
@@ -458,16 +458,30 @@
   owner may call it; other dashboard staff receive `403`. The body is
   `{"url": "https://.../api/v1/commerce/webhooks/paystack/", "events": [...]}` (`events` optional).
   It registers or rotates the Paystack webhook URL, returns `201` with the registered webhook, and
-  logs the action; gateway/validation errors return `400 {"error": "..."}`.
+  logs the action; a missing `url` returns `400 {"error": "..."}`. **Unverified against live
+  Paystack; the Dashboard is authoritative.** The `/webhook` path this call uses has not been
+  confirmed against Paystack's Webhook Endpoints API (see
+  `docs/research/2026-12-01-paystack-webhook-endpoints-api.md`). If Paystack rejects the call, answers
+  with a non-JSON body, or is unreachable, the endpoint returns a clean
+  `502 {"error": "...", "code": "paystack_webhook_registration_failed"}` with no stack trace; set the
+  URL in the Paystack Dashboard instead.
 
 ### Subscriptions and delivery verification status
 
 - `GET /notifications/unsubscribe/?token=...` is a signed one-click link, used as the credential in
-  place of a login; no account permission is required (the generated schema still lists JWT auth
-  because DRF's default authentication classes are active). A valid token sets only the recipient's
+  place of a login; no account permission is required and the schema lists no auth. The link is built
+  from `API_BASE_URL` (the backend host, default `SITE_URL`), not the frontend domain; marketing mail
+  also carries a `List-Unsubscribe` header. It still mutates on `GET`; a full RFC 8058 POST flow is
+  deferred to the security workstream. A valid token sets only the recipient's
   `marketing.email=False` in `NotificationPreference` and returns an HTML confirmation (`200`).
   An invalid, expired, or unknown token returns `400 {"error": "Invalid or expired unsubscribe link."}`.
-  Product email honors `NotificationPreference`; transactional/account-security email is always sent.
+  Email honors `NotificationPreference` by category: inquiry, quote, chat message and reply events
+  follow `messages.email`; promotional email follows `marketing.email`; order, payment, payout,
+  refund, dispute, account and admin events are transactional and always sent. Security email
+  (OTP, password reset and its confirmation) ignores preferences and has no unsubscribe footer.
+- `/auth/preferences/` fields `email_newsletter`, `email_promotions`, `email_order_updates` and
+  `email_unsubscribe_all` are **deprecated**, read-only and derived from `NotificationPreference`;
+  a PATCH that sends them is ignored. Use `/notifications/preferences/`.
 - **Production delivery is not verified.** Real-world email, push, SMS, and staff-webhook delivery
   remain unverified until the owner confirms them. Browser push, Termii SMS, successful real Google
   token login, live over-limit checkout, live MoQ/stock behavior, and real Paystack
@@ -485,13 +499,43 @@
   any other non-empty segment resolves by exact `order_number`. An unresolved value returns `404`.
   Literal routes (`my-orders`, `store-orders`, `recent-sales`, etc.) are registered before the
   dynamic routes.
-- Retrying a `paid`, `cancelled`, or `expired` checkout session returns
-  `400 {"error": "This checkout session can no longer be retried."}`; an already-successful payment
-  returns `400 {"error": "Payment already successful."}`. These errors use `error`, never `message`.
-  The structured gateway-limit response keeps its own `error`/`code` payload.
-- Listing stock filters on `GET /listings/`: `available_quantity_min` (`available_quantity >= n`),
-  `min_order_quantity_max` (`min_order_quantity <= n`), and `in_stock=true|false` (`true` matches
-  unlimited or `available_quantity > 0`; `false` matches `available_quantity=0`). Inventory errors
-  use a top-level `error`, `code`, `min_order_quantity`, `available_quantity`, and
-  `requested_quantity` body.
+- Retrying a checkout session returns `400 {"error": "...", "code": "..."}` with one of
+  `checkout_session_paid`, `checkout_session_cancelled`, `checkout_session_expired` (status
+  `expired`, or `expires_at` already passed) or `checkout_session_not_retryable` (the payment has a
+  refund or a settlement failure, or it changed while the gateway call was in flight). These errors
+  use `error`, never `message`. Retry never extends `expires_at`: a session lives 30 minutes from
+  creation. The structured gateway-limit response keeps its own `error`/`code` payload.
+- A stock failure or closed session found *after* a charge cancels the checkout session in the same
+  transaction as its orders and records a refund; the payment is `failed`, so a retry is refused.
+  `GET /commerce/payment/verify/{reference}/` then returns `status: "refund_pending"` with
+  `code: "refund_pending"`; the client must show "refund in progress", not a retry button.
+- `CheckoutResponse`, `Order`, and `OrderListTrackingSummary` (detail, list, `my-orders`,
+  `store-orders`) carry read-only `checkout_session_status`, `checkout_session_expires_at`,
+  `checkout_session_total` (decimal string, the whole session total) and
+  `checkout_session_order_count` (int). All four are `null` for an order without a session. Use
+  `expires_at` to count down and `order_count`/`total` to explain that a retry charges every order
+  in the session.
+- A charge that arrives on a superseded reference (for example a second browser tab) is not
+  refunded automatically. When its metadata names a checkout session, the reference is recorded in
+  that payment's `gateway_response.unmatched_charge_references` and admins receive a high-priority
+  `payment_failed` alert so a human refunds it.
+- The payment reconciler polls only `pending` payments between 10 minutes and 48 hours old.
+- `GET /commerce/orders/{pk_or_num}/invoice/pdf/` returns `404` (not `403`) to anyone who is not the
+  buyer, the seller or staff.
+- Listing stock filters on `GET /listings/` and `GET /listings/my_listings/`: `available_quantity_min`
+  (`available_quantity >= n`; **unlimited listings, where `available_quantity` is `null`, are
+  excluded**), `min_order_quantity_max` (`min_order_quantity <= n`), `in_stock=true|false` (`true`
+  matches unlimited or `available_quantity > 0`; `false` matches `available_quantity=0`) and
+  `out_of_stock=true|false` (the inverse alias of `in_stock`).
+- Inventory errors are `400` with a raw body: top-level `error` and `code`, plus integer
+  `min_order_quantity`, `available_quantity` (`null` means unlimited) and `requested_quantity`. Codes:
+  `below_min_order_quantity`, `out_of_stock`, `exceeds_available_quantity`, `invalid_quantity`. A line,
+  cart or checkout amount of 1e12 or more returns `400 {"error": "Quantity too large for this item.",
+  "code": "amount_overflow"}`. `quantity` on the quote, cart and chat-quote requests is 1 to
+  1,000,000. Creating or updating a listing with `0 < available_quantity < min_order_quantity` returns
+  `{"available_quantity": ["Available quantity must be at least the minimum order quantity (X)."]}`.
+  `GET /listings/my_listings/` exposes `min_order_quantity`, `available_quantity` and a computed
+  `in_stock`.
+- A full refund restores stock only for orders that have not shipped; shipped, delivered and fulfilled
+  orders are left to the seller to restock.
 

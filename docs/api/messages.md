@@ -224,7 +224,11 @@ greater than or equal to 0.`, `“{value}” is not a valid choice.`
 | `200` | `message` | `Quote responded successfully` | `POST /commerce/quotes/{id}/respond/` |
 | `200` | `message` | `Quote converted successfully` | `POST /commerce/quotes/{id}/convert/` |
 | `200` | `message` | `Quote moved to cart successfully.` | `POST /commerce/quotes/{id}/move-to-cart/` and the messaging equivalent |
-| `400` | `message` | `Payment already successful` | `POST /commerce/checkout/session/{id}/retry/` on a paid session |
+| `400` | `error` + `code` | `Payment already successful.` (`code: "checkout_session_paid"`) or `This checkout session has already been paid.` | `POST /commerce/checkout/session/{id}/retry/` on a paid session |
+| `400` | `error` + `code` | `This checkout session was cancelled and can no longer be retried.` (`code: "checkout_session_cancelled"`) | Retry on a cancelled session, including one cancelled after a post-charge settlement failure |
+| `400` | `error` + `code` | `This checkout session has expired. Please check out again.` (`code: "checkout_session_expired"`) | Retry on an expired session, or one whose `expires_at` has passed before the expiry task ran. Retry never extends `expires_at`. |
+| `400` | `error` + `code` | `This payment cannot be retried. A refund is in progress or the payment was already settled.` or `This checkout session can no longer be retried.` (`code: "checkout_session_not_retryable"`) | Retry on a payment that has a refund or a settlement failure, or when the payment or session changed while the gateway call was in flight |
+| `200` | `message` + `code` | `Your payment was received but the order could not be completed. A refund is being processed.` (`status: "refund_pending"`, `code: "refund_pending"`) | `GET /commerce/payment/verify/{reference}/` after a post-charge failure (for example stock ran out). The client must not offer a retry. |
 | `200` | `message` | `Dispute resolved. Funds released to vendor escrow.` | `POST /commerce/disputes/{id}/action/` with `action=resolve` (admin). |
 | `200` | `message` | `Refund requested. The dispute closes when the gateway confirms.` | `POST /commerce/disputes/{id}/action/` with `action=refund` (admin). |
 | `200` | `message` | `Dispute cancelled successfully.` | `POST /commerce/disputes/{id}/cancel/` by the buyer, or an admin `cancel` action. |
@@ -257,6 +261,7 @@ Checkout takes no delivery address: each cart item carries its own `delivery_det
 | `400` | `error` | `These listings have no store and cannot be checked out: {listing titles}.` | Checkout with a storeless listing. |
 | `400` | `error` | `Payment gateway unavailable.` | Rental-extension payment initialization failed. |
 | `400` | `error` | `Failed to re-initialize payment gateway.` | Retry initialization failed. |
+| `404` | `detail` | `No Order matches the given query.` | `GET /commerce/orders/{pk_or_num}/invoice/pdf/` for an unknown order **or** an order the caller is not a party to; the two cases are indistinguishable. |
 | `400` | `error` | `No payment is linked to this order.` | Invoice/refund action without a payment. |
 | `400` | `error` | `Invalid seller-triggered tracking event. Allowed events are: {events}` | Tracking update with an event the seller may not fire. |
 | `400` | `error` | `Invalid action` (quotes) or `Invalid action.` (disputes) | Unknown quote or dispute action. |
@@ -267,6 +272,11 @@ Checkout takes no delivery address: each cart item carries its own `delivery_det
 | `400` | `error` | `Only listing owner can respond` | Quote response by the buyer. |
 | `400` | `error` | `Only pending quotes can be responded to` | Respond twice. |
 | `400` | `error` | `Only responded quotes can be converted` | Convert a non-responded quote. |
+| `400` | `error` + `code` | `Minimum order quantity for this item is {X}.` (`code: "below_min_order_quantity"`) | Quote create/patch, chat request-quote, cart add/patch, move-to-cart, or checkout with a quantity below the listing minimum. The body also carries integer-or-null `min_order_quantity`, `available_quantity` (`null` is unlimited) and `requested_quantity`. |
+| `400` | `error` + `code` | `This item is currently out of stock.` (`code: "out_of_stock"`) | Buy quantity against a listing whose `available_quantity` is `0`. Same extra fields. |
+| `400` | `error` + `code` | `Maximum available quantity is {Y}.` (`code: "exceeds_available_quantity"`) | Buy quantity above finite stock. Same extra fields. |
+| `400` | `error` + `code` | `Quantity must be a whole number.` / `Quantity must be at least 1.` (`code: "invalid_quantity"`) | A quantity that is not a whole number or is below 1 reaching the inventory check. |
+| `400` | `error` + `code` | `Quantity too large for this item.` (`code: "amount_overflow"`) | A computed line, cart or checkout amount of 1e12 or more, or a quantity above 1,000,000, on quote, cart or checkout. |
 | `502` | `error` | `Payment gateway unavailable. Your cart is intact.` | Checkout initialization failed; response also contains `payment_id` and `retry_url`. |
 | `400` | `error` | `Cannot '{event}' an order in status '{status}'.` | Invalid lifecycle transition (`InvalidTransition`). |
 | `400` | `error` | `Unknown event '{event}'.` | Unknown lifecycle event. |

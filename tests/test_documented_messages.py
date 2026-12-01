@@ -248,3 +248,51 @@ def test_cancelling_a_cancelled_order_is_rejected(auth_client):
 
     assert response.status_code == 400
     assert response.data["error"] == "Order cannot be cancelled at this stage"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "session_status, code, message",
+    [
+        ("paid", "checkout_session_paid",
+         "This checkout session has already been paid."),
+        ("cancelled", "checkout_session_cancelled",
+         "This checkout session was cancelled and can no longer be retried."),
+        ("expired", "checkout_session_expired",
+         "This checkout session has expired. Please check out again."),
+    ],
+)
+def test_retry_refusals_carry_documented_error_and_code(
+    auth_client, session_status, code, message
+):
+    from .factories import PaymentFactory
+
+    payment = PaymentFactory(checkout_session__status=session_status)
+
+    response = auth_client(payment.buyer).post(
+        f"/commerce/checkout/session/{payment.checkout_session_id}/retry/",
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert response.data == {"error": message, "code": code}
+
+
+@pytest.mark.django_db
+def test_inventory_error_messages_match_the_catalogue(auth_client):
+    below = ListingFactory(min_order_quantity=3, available_quantity=10)
+    empty = ListingFactory(available_quantity=0)
+    low = ListingFactory(available_quantity=4)
+    client = auth_client(UserFactory())
+
+    def post(listing, quantity):
+        return client.post(
+            "/commerce/quotes/",
+            {"listing": listing.pk, "store": listing.store_id,
+             "purchase_type": "buy", "quantity": quantity},
+            format="json",
+        ).json()
+
+    assert post(below, 1)["error"] == "Minimum order quantity for this item is 3."
+    assert post(empty, 1)["error"] == "This item is currently out of stock."
+    assert post(low, 9)["error"] == "Maximum available quantity is 4."

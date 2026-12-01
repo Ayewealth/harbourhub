@@ -812,13 +812,41 @@ Retry with `POST /commerce/checkout/session/30/retry/`:
 { "authorization_url": "https://checkout.paystack.com/def456" }
 ```
 
-If the session is already paid:
+Every retry refusal is a `400` with `error` and a stable `code`. The session is fixed at 30 minutes
+from creation and a retry never extends it, so show a countdown from
+`checkout_session_expires_at` (also returned by checkout, the order endpoints and `my-orders`,
+with `checkout_session_status`, `checkout_session_total` and `checkout_session_order_count`):
 
 ```http
 HTTP/1.1 400 Bad Request
 
-{ "message": "Payment already successful" }
+{ "error": "Payment already successful.", "code": "checkout_session_paid" }
 ```
+
+```json
+{ "error": "This checkout session was cancelled and can no longer be retried.", "code": "checkout_session_cancelled" }
+{ "error": "This checkout session has expired. Please check out again.", "code": "checkout_session_expired" }
+{ "error": "This payment cannot be retried. A refund is in progress or the payment was already settled.", "code": "checkout_session_not_retryable" }
+```
+
+Inventory failures on quote, cart, move-to-cart and checkout share one raw body (integers, or
+`null` for unlimited stock):
+
+```http
+HTTP/1.1 400 Bad Request
+
+{
+  "error": "Maximum available quantity is 4.",
+  "code": "exceeds_available_quantity",
+  "min_order_quantity": 1,
+  "available_quantity": 4,
+  "requested_quantity": 9
+}
+```
+
+`below_min_order_quantity` says `Minimum order quantity for this item is {X}.`, `out_of_stock` says
+`This item is currently out of stock.`, and an oversized total returns
+`{"error": "Quantity too large for this item.", "code": "amount_overflow"}`.
 
 ### 3.4 Paystack webhook
 
@@ -906,6 +934,7 @@ marks a payment successful.
 Other states:
 
 ```json
+{ "status": "refund_pending", "code": "refund_pending", "message": "Your payment was received but the order could not be completed. A refund is being processed." }
 { "status": "failed", "message": "Payment was not completed." }
 { "status": "pending", "message": "Payment not completed." }
 ```

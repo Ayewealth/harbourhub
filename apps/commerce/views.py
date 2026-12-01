@@ -1649,25 +1649,6 @@ class CheckoutView(APIView):
 class RetryPaymentView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
-    @extend_schema(
-        summary="Retry Payment for an existing checkout session",
-        request=None,
-        responses={
-            200: inline_serializer(name='RetryPaymentResponse', fields={
-                'authorization_url': serializers.URLField(),
-            }),
-            400: inline_serializer(name='RetryPaymentError', fields={
-                'error': serializers.CharField(),
-                'code': serializers.CharField(required=False),
-                'amount': serializers.CharField(required=False),
-                'limit': serializers.CharField(required=False),
-                'currency': serializers.CharField(required=False),
-            }),
-            502: inline_serializer(name='RetryPaymentUnavailable', fields={
-                'error': serializers.CharField(),
-            }),
-        }
-    )
     @staticmethod
     def _error(message, code):
         return Response(
@@ -1715,6 +1696,25 @@ class RetryPaymentView(APIView):
             )
         return None
 
+    @extend_schema(
+        summary="Retry Payment for an existing checkout session",
+        request=None,
+        responses={
+            200: inline_serializer(name='RetryPaymentResponse', fields={
+                'authorization_url': serializers.URLField(),
+            }),
+            400: inline_serializer(name='RetryPaymentError', fields={
+                'error': serializers.CharField(),
+                'code': serializers.CharField(required=False),
+                'amount': serializers.CharField(required=False),
+                'limit': serializers.CharField(required=False),
+                'currency': serializers.CharField(required=False),
+            }),
+            502: inline_serializer(name='RetryPaymentUnavailable', fields={
+                'error': serializers.CharField(),
+            }),
+        }
+    )
     def post(self, request, session_id):
         from apps.commerce.models import CheckoutSession, Payment
 

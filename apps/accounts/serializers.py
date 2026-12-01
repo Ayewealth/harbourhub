@@ -541,7 +541,19 @@ class DeliveryDetailSerializer(serializers.ModelSerializer):
         read_only_fields = ('id', 'created_at', 'updated_at')
 
 
+LEGACY_EMAIL_HELP = "Deprecated: use /notifications/preferences/"
+
+
 class UserPreferenceSerializer(serializers.ModelSerializer):
+    email_newsletter = serializers.BooleanField(
+        read_only=True, help_text=LEGACY_EMAIL_HELP)
+    email_promotions = serializers.BooleanField(
+        read_only=True, help_text=LEGACY_EMAIL_HELP)
+    email_order_updates = serializers.BooleanField(
+        read_only=True, help_text=LEGACY_EMAIL_HELP)
+    email_unsubscribe_all = serializers.BooleanField(
+        read_only=True, help_text=LEGACY_EMAIL_HELP)
+
     class Meta:
         model = UserPreference
         fields = (

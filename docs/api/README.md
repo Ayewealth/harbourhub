@@ -337,6 +337,14 @@ Every notification is written in-app and then fanned out to the recipient's pref
 | Web push | VAPID + `pywebpush` | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` (PEM path) / `VAPID_SUBJECT` | Skipped when unset |
 | Staff webhook | JSON POST to operations | `OPS_WEBHOOK_URL` | Skipped when unset |
 
+Email categories: `messages` covers inquiry, quote, chat message and reply emails; `marketing`
+covers promotional email; everything else (order, payment, payout, refund, dispute, account, admin)
+is `transactional` and cannot be switched off. The legacy `email_newsletter`, `email_promotions`,
+`email_order_updates` and `email_unsubscribe_all` fields on `/auth/preferences/` are **deprecated**
+(read-only, derived from `NotificationPreference`, flagged `deprecated` in the schema): use
+`/notifications/preferences/` instead. Unsubscribe links are built from the `API_BASE_URL` setting,
+which must be the public API host.
+
 `GET /notifications/preferences/` returns `transactional`, `messages`, and `marketing` in that
 order. `PATCH /notifications/preferences/{category}/` updates one category; transactional
 in-app and email cannot be disabled. `GET /notifications/push/public-key/` returns the VAPID

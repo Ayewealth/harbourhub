@@ -243,7 +243,12 @@ These are the rules a migration, serializer, view, or task must not break.
     `MARKETING` preference has `email=False`; with no preference row the send proceeds. Security
     emails (OTP, password reset, account security) pass `security=True` and ignore the preference.
     The signed one-click link from `GET /notifications/unsubscribe/?token=...` sets only
-    `marketing.email=False`; it does not touch other channels or categories.
+    `marketing.email=False`; it does not touch other channels or categories, and it is built from
+    `API_BASE_URL`. Event keys map to categories in `apps/notifications/services.py`
+    (`category_for`): inquiry, quote, chat message and reply events are `messages`, promotional
+    email is `marketing`, and every other event (order, payment, payout, refund, dispute, account,
+    admin) is `transactional` and forced on. Migration `0006` only ever turns a flag off, so it
+    never re-subscribes a user who already opted out.
 19. **Ids are the API keys.** Integer `id` is used for lookups. `order_number`, `reference`, and slugs
     are display values unless an endpoint explicitly accepts them.
 20. **Deletion is protected where money or history depends on it.** `Order.buyer`/`seller`,
@@ -256,13 +261,20 @@ These are the rules a migration, serializer, view, or task must not break.
     `expires_at = created_at + 30 minutes`; the `expire_checkout_sessions_task` Celery beat task
     marks stale sessions `expired` and cancels their pending orders. Migration `0017` backfilled
     `expires_at` and expired only pending sessions whose computed deadline had passed; already-paid
-    sessions were preserved. A `paid`, `cancelled`, or `expired` session cannot be retried.
+    sessions were preserved; `refunded` and `partially_refunded` payments count as paid. A `paid`,
+    `cancelled`, or `expired` session cannot be retried, and retry never extends `expires_at`. A
+    post-charge settlement failure (stock gone, session closed) cancels the session in the same
+    transaction as its orders, records a refund and leaves the payment `failed`; the session
+    summary (`status`, `expires_at`, `total_amount`, order count) is exposed on the order endpoints.
 22. **Stock moves only for paid BUY lines.** `validate_quantity` enforces the MoQ for every purchase
     type and the finite stock ceiling for BUY. `decrement_stock` and `restore_stock` lock the
     `Listing` row and are no-ops when `available_quantity is null`. Stock is decremented only when
     payment is finalized, for `purchase_type=buy` items with finite stock, and `OrderItem.stock_decremented`
     is set on those lines. Cancellation/refund calls `restore_order_stock`, which restores each
-    decremented line exactly once and clears the flag.
+    decremented line exactly once and clears the flag. A full refund restores stock only for orders that
+    have not shipped. `InventoryError` (400) carries the inventory error body; `InsufficientStock` is
+    the internal exception `decrement_stock` raises, and only it is converted to a refund at payment.
+    `available_quantity_min` excludes unlimited listings (`available_quantity is null`).
 23. **Tracking summaries read the first `OrderItem`.** `OrderListTrackingSummarySerializer` derives
     `purchase_type`, `listing_title`, `quantity`, and related display fields from the order's first
     `OrderItem`. Mixed-purchase orders are not represented by that summary; the detail endpoint

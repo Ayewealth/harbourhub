@@ -1735,6 +1735,7 @@ paths:
   /admin-panel/webhooks/paystack/register/:
     post:
       operationId: admin_panel_webhooks_paystack_register_create
+      description: Unverified against live Paystack; the Dashboard is authoritative.
       tags:
       - admin-panel
       requestBody:
@@ -1763,6 +1764,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WebhookRegistrationError'
+          description: ''
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookRegistrationGatewayError'
           description: ''
   /analytics/:
     get:
@@ -5671,6 +5678,10 @@ paths:
         schema:
           type: string
       - in: query
+        name: out_of_stock
+        schema:
+          type: boolean
+      - in: query
         name: owner_email
         schema:
           type: string
@@ -6893,7 +6904,7 @@ paths:
       tags:
       - notifications
       security:
-      - jwtAuth: []
+      - {}
       responses:
         '200':
           description: HTML unsubscribe confirmation.
@@ -9169,8 +9180,8 @@ components:
           $ref: '#/components/schemas/CartItemPurchaseTypeEnum'
         quantity:
           type: integer
-          maximum: 2147483647
-          minimum: 0
+          maximum: 1000000
+          minimum: 1
         duration_days:
           type: integer
           maximum: 2147483647
@@ -9468,6 +9479,19 @@ components:
         checkout_session_id:
           type: integer
           nullable: true
+        checkout_session_status:
+          type: string
+          nullable: true
+        checkout_session_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        checkout_session_total:
+          type: string
+          nullable: true
+        checkout_session_order_count:
+          type: integer
+          nullable: true
         orders:
           type: array
           items:
@@ -9477,7 +9501,11 @@ components:
           items:
             $ref: '#/components/schemas/CheckoutPayment'
       required:
+      - checkout_session_expires_at
       - checkout_session_id
+      - checkout_session_order_count
+      - checkout_session_status
+      - checkout_session_total
       - message
       - orders
       - payments
@@ -12141,6 +12169,18 @@ components:
         currency_symbol:
           type: string
           readOnly: true
+        min_order_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+        available_quantity:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+        in_stock:
+          type: boolean
+          readOnly: true
         location:
           type: string
           maxLength: 200
@@ -12190,6 +12230,7 @@ components:
       - documents_count
       - id
       - images_count
+      - in_stock
       - listing_type
       - location
       - primary_image
@@ -12461,12 +12502,11 @@ components:
     Order:
       type: object
       description: |-
-        Convert declared monetary fields from their stored currency into the
-        caller's preferred currency.
+        Read-only checkout session summary shared by order serializers.
 
-        The mixin never relabels an unconverted number. If a rate is unavailable,
-        every field is left in the stored currency and ``currency`` says so, with
-        ``conversion_error`` explaining why.
+        Reads the select_related session and the ``session_order_count`` annotation
+        (see ``with_checkout_session_summary``) so list pages stay free of N+1
+        queries. Every value is null when the order has no checkout session.
       properties:
         id:
           type: integer
@@ -12481,6 +12521,23 @@ components:
           type: integer
           readOnly: true
           nullable: true
+        checkout_session_status:
+          type: string
+          nullable: true
+          readOnly: true
+        checkout_session_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+        checkout_session_total:
+          type: string
+          nullable: true
+          readOnly: true
+        checkout_session_order_count:
+          type: integer
+          nullable: true
+          readOnly: true
         buyer:
           type: integer
         seller:
@@ -12574,7 +12631,11 @@ components:
       - activities
       - buyer
       - carrier
+      - checkout_session_expires_at
       - checkout_session_id
+      - checkout_session_order_count
+      - checkout_session_status
+      - checkout_session_total
       - commission_amount
       - commission_rate
       - created_at
@@ -12875,6 +12936,12 @@ components:
         * `lease` - Lease contract
     OrderListTrackingSummary:
       type: object
+      description: |-
+        Read-only checkout session summary shared by order serializers.
+
+        Reads the select_related session and the ``session_order_count`` annotation
+        (see ``with_checkout_session_summary``) so list pages stay free of N+1
+        queries. Every value is null when the order has no checkout session.
       properties:
         order_id:
           type: integer
@@ -12886,6 +12953,23 @@ components:
           type: integer
           readOnly: true
           nullable: true
+        checkout_session_status:
+          type: string
+          nullable: true
+          readOnly: true
+        checkout_session_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          readOnly: true
+        checkout_session_total:
+          type: string
+          nullable: true
+          readOnly: true
+        checkout_session_order_count:
+          type: integer
+          nullable: true
+          readOnly: true
         purchase_type:
           type: string
           nullable: true
@@ -12938,7 +13022,11 @@ components:
           readOnly: true
       required:
       - carrier
+      - checkout_session_expires_at
       - checkout_session_id
+      - checkout_session_order_count
+      - checkout_session_status
+      - checkout_session_total
       - created_at
       - id
       - last_event
@@ -14537,8 +14625,8 @@ components:
           $ref: '#/components/schemas/QuoteRequestPurchaseTypeEnum'
         quantity:
           type: integer
-          maximum: 2147483647
-          minimum: 0
+          maximum: 1000000
+          minimum: 1
         duration_days:
           type: integer
           maximum: 2147483647
@@ -14855,6 +14943,8 @@ components:
       type: object
       properties:
         status:
+          type: string
+        code:
           type: string
         message:
           type: string
@@ -15357,8 +15447,8 @@ components:
           $ref: '#/components/schemas/QuoteRequestPurchaseTypeEnum'
         quantity:
           type: integer
-          maximum: 2147483647
-          minimum: 0
+          maximum: 1000000
+          minimum: 1
         duration_days:
           type: integer
           maximum: 2147483647
@@ -15441,8 +15531,8 @@ components:
           $ref: '#/components/schemas/QuoteRequestPurchaseTypeEnum'
         quantity:
           type: integer
-          maximum: 2147483647
-          minimum: 0
+          maximum: 1000000
+          minimum: 1
         duration_days:
           type: integer
           maximum: 2147483647
@@ -15476,8 +15566,8 @@ components:
           $ref: '#/components/schemas/QuoteRequestPurchaseTypeEnum'
         quantity:
           type: integer
-          maximum: 2147483647
-          minimum: 0
+          maximum: 1000000
+          minimum: 1
         duration_days:
           type: integer
           maximum: 2147483647
@@ -15526,8 +15616,8 @@ components:
           $ref: '#/components/schemas/QuoteRequestPurchaseTypeEnum'
         quantity:
           type: integer
-          maximum: 2147483647
-          minimum: 0
+          maximum: 1000000
+          minimum: 1
         duration_days:
           type: integer
           maximum: 2147483647
@@ -15775,6 +15865,7 @@ components:
           $ref: '#/components/schemas/QuoteRequestPurchaseTypeEnum'
         quantity:
           type: integer
+          maximum: 1000000
           minimum: 1
           default: 1
         duration_days:
@@ -17600,15 +17691,23 @@ components:
         email_newsletter:
           type: boolean
           readOnly: true
+          description: 'Deprecated: use /notifications/preferences/'
+          deprecated: true
         email_promotions:
           type: boolean
           readOnly: true
+          description: 'Deprecated: use /notifications/preferences/'
+          deprecated: true
         email_order_updates:
           type: boolean
           readOnly: true
+          description: 'Deprecated: use /notifications/preferences/'
+          deprecated: true
         email_unsubscribe_all:
           type: boolean
           readOnly: true
+          description: 'Deprecated: use /notifications/preferences/'
+          deprecated: true
         created_at:
           type: string
           format: date-time
@@ -18321,6 +18420,16 @@ components:
         error:
           type: string
       required:
+      - error
+    WebhookRegistrationGatewayError:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+      required:
+      - code
       - error
     WebhookRegistrationRequestRequest:
       type: object
