@@ -508,17 +508,24 @@
 - A stock failure or closed session found *after* a charge cancels the checkout session in the same
   transaction as its orders and records a refund; the payment is `failed`, so a retry is refused.
   `GET /commerce/payment/verify/{reference}/` then returns `status: "refund_pending"` with
-  `code: "refund_pending"`; the client must show "refund in progress", not a retry button.
+  `code: "refund_pending"`; the client must show "refund in progress", not a retry button. Once the
+  refund is processed (or the payment is `refunded`) it returns `status: "refunded"`, `code: "refunded"`.
 - `CheckoutResponse`, `Order`, and `OrderListTrackingSummary` (detail, list, `my-orders`,
   `store-orders`) carry read-only `checkout_session_status`, `checkout_session_expires_at`,
-  `checkout_session_total` (decimal string, the whole session total) and
-  `checkout_session_order_count` (int). All four are `null` for an order without a session. Use
-  `expires_at` to count down and `order_count`/`total` to explain that a retry charges every order
-  in the session.
+  `checkout_session_total` (decimal string, the whole session total), `checkout_session_currency`
+  (the currency of that total, always `NGN`) and `checkout_session_order_count` (int). The total is
+  the amount Paystack charges and is **never converted**, even when the order's own `currency` is the
+  caller's preferred currency; read it with `checkout_session_currency`. They are `null` for an order
+  without a session, and the total, currency and order count are `null` for anyone but the buyer or
+  staff (a seller never sees what the buyer spent with other vendors). Use `expires_at` to count down
+  and `order_count`/`total` to explain that a retry charges every order in the session.
 - A charge that arrives on a superseded reference (for example a second browser tab) is not
-  refunded automatically. When its metadata names a checkout session, the reference is recorded in
-  that payment's `gateway_response.unmatched_charge_references` and admins receive a high-priority
-  `payment_failed` alert so a human refunds it.
+  refunded automatically. When its metadata names a checkout session, it is recorded in that
+  payment's `gateway_response.unmatched_charge_references` and admins receive a high-priority
+  `payment_failed` alert (with the reference, amount, currency and customer email) so a human refunds
+  it. Each entry is `{"reference", "amount" (NGN decimal string or null), "currency", "customer_email"}`;
+  older entries may be plain reference strings. The list keeps the most recent 20 entries and survives
+  a retry or the payment finalizing.
 - The payment reconciler polls only `pending` payments between 10 minutes and 48 hours old.
 - `GET /commerce/orders/{pk_or_num}/invoice/pdf/` returns `404` (not `403`) to anyone who is not the
   buyer, the seller or staff.
@@ -532,7 +539,12 @@
   `below_min_order_quantity`, `out_of_stock`, `exceeds_available_quantity`, `invalid_quantity`. A line,
   cart or checkout amount of 1e12 or more returns `400 {"error": "Quantity too large for this item.",
   "code": "amount_overflow"}`. `quantity` on the quote, cart and chat-quote requests is 1 to
-  1,000,000. Creating or updating a listing with `0 < available_quantity < min_order_quantity` returns
+  1,000,000: outside that range, quote create/patch, cart add and chat request-quote return the DRF
+  field error `400 {"quantity": ["Ensure this value is ..."]}` (no `code`); only
+  `PATCH /commerce/cart/items/{id}/` returns the inventory body (`invalid_quantity` or
+  `amount_overflow`) for them. Creating a listing, or updating one with a request that sends
+  `available_quantity` or `min_order_quantity`, with `0 < available_quantity < min_order_quantity`
+  (after merging the stored values) returns
   `{"available_quantity": ["Available quantity must be at least the minimum order quantity (X)."]}`.
   `GET /listings/my_listings/` exposes `min_order_quantity`, `available_quantity` and a computed
   `in_stock`.

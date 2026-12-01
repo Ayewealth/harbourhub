@@ -815,7 +815,10 @@ Retry with `POST /commerce/checkout/session/30/retry/`:
 Every retry refusal is a `400` with `error` and a stable `code`. The session is fixed at 30 minutes
 from creation and a retry never extends it, so show a countdown from
 `checkout_session_expires_at` (also returned by checkout, the order endpoints and `my-orders`,
-with `checkout_session_status`, `checkout_session_total` and `checkout_session_order_count`):
+with `checkout_session_status`, `checkout_session_total`, `checkout_session_currency` and
+`checkout_session_order_count`). The total is in `checkout_session_currency` (always `NGN`, what Paystack
+charges) and is never converted to the caller's preferred currency; the total, currency and order count
+are `null` for anyone but the buyer or staff):
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -935,6 +938,7 @@ Other states:
 
 ```json
 { "status": "refund_pending", "code": "refund_pending", "message": "Your payment was received but the order could not be completed. A refund is being processed." }
+{ "status": "refunded", "code": "refunded", "message": "Your payment has been refunded." }
 { "status": "failed", "message": "Payment was not completed." }
 { "status": "pending", "message": "Payment not completed." }
 ```
