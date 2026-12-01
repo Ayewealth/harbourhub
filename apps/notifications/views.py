@@ -18,7 +18,10 @@ from .serializers import (
 
 
 class UnsubscribeView(APIView):
-    permission_classes = []
+    # Public one-click link: the signed token is the credential, so skip JWT
+    # (and its schema security requirement).
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
 
     @extend_schema(responses={
         200: OpenApiResponse(description="HTML unsubscribe confirmation."),

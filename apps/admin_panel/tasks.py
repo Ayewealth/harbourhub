@@ -1,3 +1,5 @@
+import logging
+
 from celery import shared_task
 from django.core.mail import send_mail
 from django.conf import settings
@@ -8,22 +10,33 @@ from apps.notifications.utils import _admin_recipients
 
 from .models import ReportedContent
 
+logger = logging.getLogger(__name__)
+
 
 @shared_task
 def notify_admins_of_new_report(report_id):
     """Notify admins asynchronously when a new report is submitted."""
     try:
         report = ReportedContent.objects.get(pk=report_id)
-        subject = f"🚨 New Content Report ({report.get_content_type_display()})"
+        subject = f"🚨 New Content Report ({report.content_type.model})"
         message = (
             f"A new content report has been submitted.\n\n"
-            f"Type: {report.get_content_type_display()}\n"
+            f"Type: {report.content_type.model}\n"
             f"Reason: {report.reason}\n"
             f"Description: {report.description or 'N/A'}\n\n"
             f"Reported by: {report.reported_by.email}"
         )
         for admin in list(_admin_recipients()):
-            send_pref_email(admin, subject, message, event_key="new_inquiry")
+            try:
+                send_pref_email(
+                    admin, subject, message, event_key="admin_new_report"
+                )
+            except Exception:
+                # One bad mailbox or SMTP error must not hide the alert from
+                # the remaining admins.
+                logger.exception(
+                    "Could not email report alert to admin %s", admin.pk
+                )
     except ReportedContent.DoesNotExist:
         pass
 

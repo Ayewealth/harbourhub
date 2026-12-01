@@ -27,15 +27,22 @@ def read_unsubscribe_token(token):
 
 
 def _allows_email(user, event_key):
-    from .services import TRANSACTIONAL
+    from .services import category_for
 
-    if event_key in TRANSACTIONAL:
+    category = category_for(event_key)
+    if category == NotificationPreference.Category.TRANSACTIONAL:
         return True  # transactional in-app and email are always on
 
     pref = NotificationPreference.objects.filter(
-        user=user, category=NotificationPreference.Category.MARKETING
+        user=user, category=category
     ).first()
     return pref is None or pref.email
+
+
+def _is_marketing(event_key):
+    from .services import category_for
+
+    return category_for(event_key) == NotificationPreference.Category.MARKETING
 
 
 def send_pref_email(
@@ -47,8 +54,13 @@ def send_pref_email(
         return False
 
     body = text_body
+    headers = {}
     if not security:
-        url = f"{settings.SITE_URL}/notifications/unsubscribe/?token={make_unsubscribe_token(user)}"
+        # The unsubscribe route lives on the backend, so build it from the API
+        # base URL rather than SITE_URL (which may be the frontend domain).
+        url = f"{settings.API_BASE_URL.rstrip('/')}/notifications/unsubscribe/?token={make_unsubscribe_token(user)}"
+        if _is_marketing(event_key):
+            headers["List-Unsubscribe"] = f"<{url}>"
         body = f"{text_body}\n\nUnsubscribe: {url}"
         if html_body:
             html_body = (
@@ -61,6 +73,7 @@ def send_pref_email(
         body=body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=[user.email],
+        headers=headers or None,
     )
     if html_body:
         message.attach_alternative(html_body, "text/html")

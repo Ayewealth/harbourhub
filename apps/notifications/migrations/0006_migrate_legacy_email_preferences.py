@@ -24,12 +24,16 @@ def migrate_legacy_email_flags(apps, schema_editor):
         messages = NotificationPreference.objects.get(
             user_id=user.pk, category="messages"
         )
-        marketing.email = not (
+        legacy_allows_marketing = not (
             legacy.email_unsubscribe_all
             or not legacy.email_newsletter
             or not legacy.email_promotions
         )
-        messages.email = not legacy.email_unsubscribe_all
+        legacy_allows_messages = not legacy.email_unsubscribe_all
+        # Only ever turn a flag off: a choice already made through
+        # /notifications/preferences/ must never be re-subscribed.
+        marketing.email = marketing.email and legacy_allows_marketing
+        messages.email = messages.email and legacy_allows_messages
 
         marketing.save(update_fields=["email"])
         messages.save(update_fields=["email"])

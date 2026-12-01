@@ -202,7 +202,8 @@ class EmailService:
                 subject,
                 text_content,
                 html_body=html_content,
-                event_key="verification_approved",
+                event_key="password_reset_confirmed",
+                security=True,
             )
             if sent:
                 logger.info(

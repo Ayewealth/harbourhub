@@ -75,9 +75,15 @@ def notify_admins_verification_request(request_id, user_email):
 
         admins = list(_admin_recipients())
         for admin in admins:
-            send_pref_email(
-                admin, subject, message, event_key="verification_approved"
-            )
+            try:
+                send_pref_email(
+                    admin, subject, message,
+                    event_key="admin_verification_request",
+                )
+            except Exception:
+                logger.exception(
+                    "Could not email verification alert to admin %s", admin.pk
+                )
 
         return f"Sent notification to {len(admins)} admin(s)"
     except VerificationRequest.DoesNotExist:

@@ -29,6 +29,8 @@ USE_X_FORWARDED_HOST = True
 USE_X_FORWARDED_PORT = True
 
 SITE_URL = config("SITE_URL", default="http://localhost:8000")
+# Public base URL of this API; unsubscribe links point here, not at the frontend.
+API_BASE_URL = config("API_BASE_URL", default=SITE_URL)
 SITE_NAME = config("SITE_NAME", default="Harbour Hub")
 FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:3000")
 

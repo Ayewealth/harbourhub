@@ -35,7 +35,30 @@ CHANNELS_BY_EVENT = {
     "quote_responded": {"in_app", "email", "sms", "push"},
 }
 DEFAULT_CHANNELS = {"in_app", "email", "push"}
-TRANSACTIONAL = set(CHANNELS_BY_EVENT)
+# Person-to-person conversation events follow the user's "messages"
+# preferences; promotional events follow "marketing". Every other event key
+# (order, payment, payout, refund, dispute, account, admin alerts, tracking
+# events) is a transactional record and cannot be opted out of.
+MESSAGE_EVENTS = {
+    "new_message",
+    "new_inquiry",
+    "inquiry_replied",
+    "quote_received",
+    "quote_responded",
+    "quote_cancelled",
+    "quote_converted",
+}
+MARKETING_EVENTS = {"marketing_email"}
+
+
+def category_for(event_key):
+    from .models import NotificationPreference
+
+    if event_key in MESSAGE_EVENTS:
+        return NotificationPreference.Category.MESSAGES
+    if event_key in MARKETING_EVENTS:
+        return NotificationPreference.Category.MARKETING
+    return NotificationPreference.Category.TRANSACTIONAL
 ALWAYS_ON = {"in_app", "email"}
 
 
@@ -46,16 +69,12 @@ def channels_for(event_key):
 def _preference_allows(user, channel, event_key):
     # Transactional in-app and email are not opt-out-able: a buyer must still
     # receive the record of their own order.
-    if channel in ALWAYS_ON and event_key in TRANSACTIONAL:
-        return True
-
     from .models import NotificationPreference
 
-    category = (
-        NotificationPreference.Category.TRANSACTIONAL
-        if event_key in TRANSACTIONAL
-        else NotificationPreference.Category.MESSAGES
-    )
+    category = category_for(event_key)
+    if channel in ALWAYS_ON and category == NotificationPreference.Category.TRANSACTIONAL:
+        return True
+
     pref = NotificationPreference.objects.filter(
         user=user, category=category
     ).first()
