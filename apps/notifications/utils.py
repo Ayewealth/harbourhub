@@ -151,6 +151,31 @@ def notify_order_cancelled(order, cancelled_by):
     )
 
 
+def notify_order_cancelled_everyone(order, cancelled_by):
+    """Notify the buyer and the seller of an order, except whoever cancelled it.
+
+    Used when a session cascade cancels a sibling order: its seller never took
+    any action and must be told, not only the buyer.
+    """
+    for recipient in (order.buyer, order.seller):
+        if recipient is None or recipient == cancelled_by:
+            continue
+        create_notification(
+            recipient=recipient,
+            notification_type='order_cancelled',
+            title='Order Cancelled',
+            message=(
+                f"Order #{order.order_number} has been cancelled because "
+                "another item in the same checkout was cancelled."
+            ),
+            priority='high',
+            action_url=f"/orders/{order.id}",
+            action_label="View Order",
+            related_object_type='order',
+            related_object_id=order.id,
+        )
+
+
 def notify_quote_received(quote):
     """Notify vendor of new quote request."""
     create_notification(

@@ -79,10 +79,16 @@ def reconcile_pending_payments_task():
     )
     from apps.commerce.services.refunds import handle_payment_failure_after_charge
 
-    cutoff = timezone.now() - timedelta(minutes=10)
+    now = timezone.now()
+    # Give the webhook 10 minutes, and stop polling after 48 hours so abandoned
+    # payments do not grow the per-run gateway calls without bound.
+    cutoff = now - timedelta(minutes=10)
+    oldest = now - timedelta(hours=48)
     reconciled = 0
     candidates = Payment.objects.filter(
-        status=Payment.Status.PENDING, created_at__lt=cutoff
+        status=Payment.Status.PENDING,
+        created_at__lt=cutoff,
+        created_at__gte=oldest,
     ).select_related("checkout_session")
 
     for payment in candidates.iterator():

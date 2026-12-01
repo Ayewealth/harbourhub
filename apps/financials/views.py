@@ -202,7 +202,6 @@ class PayoutListCreateView(generics.ListCreateAPIView):
                 reference_id=str(payout.id)
             )
 
-        # Trigger async transfer
         notify_admin_payout_requested(payout)
         if payout_dispatch_enabled():
             process_payout_task.delay(payout.id)

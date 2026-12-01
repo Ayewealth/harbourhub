@@ -27,7 +27,7 @@ from .constants import AdminModule
 from .filters import AdminPayoutFilter
 from .tasks import send_verification_decision_email
 from .webhook_permissions import IsDashboardOwner
-from apps.commerce.paystack import register_webhook
+from apps.commerce.paystack import PaystackWebhookRegistrationError, register_webhook
 
 from apps.accounts.models import VerificationRequest
 from apps.accounts.serializers import VerificationRequestSerializer
@@ -1408,7 +1408,14 @@ class AdminWebhookRegistrationView(APIView):
             400: inline_serializer(name='WebhookRegistrationError', fields={
                 'error': serializers.CharField(),
             }),
-        }
+            502: inline_serializer(name='WebhookRegistrationGatewayError', fields={
+                'error': serializers.CharField(),
+                'code': serializers.CharField(),
+            }),
+        },
+        description=(
+            "Unverified against live Paystack; the Dashboard is authoritative."
+        ),
     )
     def post(self, request):
         url = request.data.get("url")
@@ -1416,8 +1423,17 @@ class AdminWebhookRegistrationView(APIView):
             return Response({"error": "url is required."}, status=status.HTTP_400_BAD_REQUEST)
         try:
             webhook = register_webhook(url, request.data.get("events"))
-        except Exception as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except PaystackWebhookRegistrationError:
+            return Response(
+                {
+                    "error": (
+                        "Paystack did not accept the webhook registration. "
+                        "Set the URL in the Paystack Dashboard instead."
+                    ),
+                    "code": "paystack_webhook_registration_failed",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
 
         AdminActionLog.log_action(
             admin_user=request.user,

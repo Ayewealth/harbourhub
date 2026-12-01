@@ -125,8 +125,9 @@ def test_non_party_cannot_reach_unrelated_order_by_order_number():
     activity = client.get(reverse("order-activity", args=[order.order_number]))
 
     # The invoice view resolves through an unfiltered queryset and relies on
-    # its explicit permission check; the activity view scopes its queryset.
-    assert invoice.status_code == 403
+    # its explicit participant check, which answers 404 so order numbers
+    # cannot be probed; the activity view scopes its queryset.
+    assert invoice.status_code == 404
     assert activity.status_code == 404
 
 

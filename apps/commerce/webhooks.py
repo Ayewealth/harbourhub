@@ -141,11 +141,79 @@ class PaystackWebhookView(APIView):
         except Payment.DoesNotExist:
             logger.warning(
                 "Webhook: Payment not found for reference %s", reference)
-            return False
+            return self._record_unmatched_charge(reference, data)
         try:
             return finalize_payment(payment, data)
         except (StockUnavailableAtPayment, CheckoutSessionClosed) as exc:
             return handle_payment_failure_after_charge(payment, str(exc))
+
+    def _record_unmatched_charge(self, reference, data: dict) -> bool:
+        """A charge arrived on a reference we no longer know (a superseded link).
+
+        When the metadata still names a checkout session, keep a durable record
+        on that session's payment and alert the admins so a human refunds the
+        money. This never refunds automatically.
+        """
+        from django.db import transaction
+
+        from apps.notifications.utils import (
+            _admin_recipients,
+            create_notification,
+        )
+
+        from .models import CheckoutSession
+
+        metadata = data.get('metadata')
+        if not isinstance(metadata, dict):
+            return False
+        try:
+            session_id = int(metadata.get('checkout_session_id'))
+        except (TypeError, ValueError):
+            return False
+
+        with transaction.atomic():
+            session = CheckoutSession.objects.filter(pk=session_id).first()
+            if session is None:
+                return False
+            payment = (
+                Payment.objects.select_for_update()
+                .filter(checkout_session=session)
+                .first()
+            )
+            if payment is None:
+                return False
+
+            response = dict(payment.gateway_response or {})
+            recorded = list(response.get('unmatched_charge_references', []))
+            if reference in recorded:
+                return True
+            recorded.append(reference)
+            response['unmatched_charge_references'] = recorded
+            payment.gateway_response = response
+            payment.save(update_fields=['gateway_response'])
+
+            for admin in _admin_recipients():
+                create_notification(
+                    recipient=admin,
+                    notification_type='payment_failed',
+                    title='Unmatched payment needs a refund',
+                    message=(
+                        f"A charge with reference {reference} succeeded for "
+                        f"checkout session {session.pk} but matches no "
+                        f"current payment (current reference "
+                        f"{payment.reference}). Verify it with the gateway "
+                        "and refund it manually."
+                    ),
+                    priority='high',
+                    action_url='/admin/payments',
+                    related_object_type='payment',
+                    related_object_id=payment.id,
+                )
+        logger.warning(
+            "Webhook: unmatched charge %s recorded against checkout session %s",
+            reference, session_id,
+        )
+        return True
 
     def _handle_charge_failed(self, data: dict) -> bool:
         reference = data.get('reference')

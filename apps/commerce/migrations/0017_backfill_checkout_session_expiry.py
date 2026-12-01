@@ -17,8 +17,10 @@ def backfill_expiry(apps, schema_editor):
 
     # Reconcile sessions that were already charged before the status field
     # existed. They must never be marked expired by the stale-session pass.
+    # Refunded payments were charged too, so their sessions count as paid.
     for payment in Payment.objects.filter(
-        status="success", checkout_session__isnull=False
+        status__in=("success", "refunded", "partially_refunded"),
+        checkout_session__isnull=False
     ).select_related("checkout_session").iterator():
         session = payment.checkout_session
         session.status = "paid"

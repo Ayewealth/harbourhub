@@ -34,7 +34,7 @@ from apps.core.currency import (
     get_preferred_currency,
 )
 from apps.financials.services import money
-from apps.notifications.utils import notify_order_cancelled, notify_order_placed, notify_order_shipped, notify_quote_received, notify_quote_responded
+from apps.notifications.utils import notify_order_cancelled, notify_order_cancelled_everyone, notify_order_placed, notify_order_shipped, notify_quote_received, notify_quote_responded
 from apps.analytics.posthog_utils import (
     track_quote_requested, track_order_placed,
     track_item_added_to_cart
@@ -680,7 +680,7 @@ class OrderDetailView(generics.RetrieveAPIView):
                             )
                             transaction.on_commit(
                                 lambda cancelled=cancelled, user=request.user:
-                                    notify_order_cancelled(
+                                    notify_order_cancelled_everyone(
                                         cancelled, cancelled_by=user
                                     )
                             )
@@ -2318,8 +2318,8 @@ class OrderInvoicePDFView(APIView):
     def get(self, request, pk_or_num, *args, **kwargs):
         import io
         from django.http import HttpResponse
-        from rest_framework.exceptions import PermissionDenied
-        
+        from django.http import Http404
+
         from reportlab.lib.pagesizes import letter
         from reportlab.lib import colors
         from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
@@ -2330,7 +2330,8 @@ class OrderInvoicePDFView(APIView):
 
         # Access check: Buyer, Seller, or Admin
         if not (request.user == order.buyer or request.user == order.seller or request.user.is_staff or request.user.is_superuser):
-            raise PermissionDenied("You do not have permission to access this invoice.")
+            # 404, not 403: do not reveal that an order number exists.
+            raise Http404("No Order matches the given query.")
 
         # Create memory buffer
         buffer = io.BytesIO()

@@ -250,8 +250,17 @@ def initiate_refund(transaction_reference: str, amount_kobo: int | None = None,
     return None
 
 
+class PaystackWebhookRegistrationError(Exception):
+    """Paystack did not accept (or could not be asked to accept) a webhook."""
+
+
 def register_webhook(url, events=None):
-    """Register or rotate the Paystack webhook URL."""
+    """Register or rotate the Paystack webhook URL.
+
+    The ``/webhook`` path is unverified against live Paystack; the Dashboard
+    is authoritative. Every failure mode is normalised into
+    ``PaystackWebhookRegistrationError`` so callers never see a stack trace.
+    """
     payload = {
         "url": url,
         "events": events or [
@@ -260,14 +269,35 @@ def register_webhook(url, events=None):
             "refund.processed", "refund.failed",
         ],
     }
-    response = requests.post(
-        f"{PAYSTACK_BASE_URL}/webhook",
-        json=payload,
-        headers=_headers(),
-        timeout=30,
-    )
-    data = response.json()
-    if not data.get("status"):
+    try:
+        response = requests.post(
+            f"{PAYSTACK_BASE_URL}/webhook",
+            json=payload,
+            headers=_headers(),
+            timeout=30,
+        )
+    except requests.RequestException as exc:
+        logger.error(
+            "Paystack webhook registration request failed: %s",
+            type(exc).__name__,
+        )
+        raise PaystackWebhookRegistrationError("Request failed") from exc
+
+    if not response.ok:
+        logger.error(
+            "Paystack webhook registration rejected: HTTP %s",
+            getattr(response, "status_code", "?"),
+        )
+        raise PaystackWebhookRegistrationError("Gateway rejected the request")
+
+    try:
+        data = response.json()
+    except ValueError as exc:  # includes JSONDecodeError
+        logger.error("Paystack webhook registration returned a non-JSON body")
+        raise PaystackWebhookRegistrationError(
+            "Invalid gateway response") from exc
+
+    if not isinstance(data, dict) or not data.get("status"):
         logger.error("Paystack webhook registration failed: %s", data)
-        raise ValueError(data.get("message", "Webhook registration failed"))
-    return data["data"]
+        raise PaystackWebhookRegistrationError("Webhook registration failed")
+    return data.get("data") or {}
