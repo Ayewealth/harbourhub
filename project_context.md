@@ -221,6 +221,14 @@ needed set the floor. Cost only decides *above* that floor.
 | **Sonnet 5.5** (`sonnet`), the default worker | **Implementing** Amber and Red tasks (TDD, multi-file, integration); task reviews of Amber diffs; scoped re-reviews of Red fix rounds (Opus still does the Red task review itself); research synthesis (§4.4); drafting docs from code; first-pass debugging with a clear reproduction | Final reviews; security sign-off; design rulings |
 | **Haiku 5.5** (`haiku`), the cheap and fast tier | **Green** implementation; **transcription tasks**, where the brief already contains the complete code and tests and the job is to paste, run, and commit; single-file mechanical edits (renames, message strings, lint fixes); regenerating `schema.yml` / `endpoints.md`; running the gate and summarizing failures; codebase search (`Explore` agent); fetching a *known* doc URL and extracting a section; first-pass log triage; scoped re-reviews of tiny Green fixes | Anything 🔴 Red (no implementing, no reviewing); migrations on populated tables; anything with locking or concurrency; design or security judgment; synthesizing conflicting sources; any task written in prose rather than complete code |
 
+**Thinking vs doing (owner rule):** the *thinking* on anything involving money, security or audits
+is always Opus: brainstorming, specs, threat models, plans, reviews, audits and security sign-off.
+Opus does brainstorming in the main session, because it needs a dialogue with the owner. The
+`security-officer` agent (Opus) reviews every spec's threat model before the owner approves it,
+runs the security audits, and gives a GO/NO-GO before every production deploy. Sonnet
+*implements* from those Opus-written plans, and no Red change is complete until Opus has reviewed
+it.
+
 **Picking the implementer:**
 ```
 Highest tier touched = Red?  → Sonnet implements, Opus reviews (+ /security-review). No exceptions.
@@ -300,8 +308,8 @@ web push, Google/Apple sign-in, AWS, the CBN, and the NDPA.
 6. **Docs and contract**: regenerate `schema.yml` and `docs/api/endpoints.md`. Update
    `data-model.md`, `api/messages.md`, `api/examples.md`, and `sample-data.md` as needed. Write a
    completion record listing every ruling.
-7. **Deploy**: list the migrations, environment variable changes, and rollback steps, and get the
-   owner's explicit approval. Push, then verify in production (health, a signed webhook self-test,
+7. **Deploy**: list the migrations, environment variable changes, and rollback steps. Get a
+   `security-officer` GO, then the owner's explicit approval. Push, then verify in production (health, a signed webhook self-test,
    and key flows) and record the result in `docs/`.
 
 Supporting skills: `test-driven-development`, `systematic-debugging`,
@@ -378,6 +386,7 @@ are fixed in its frontmatter, so there is nothing to remember and nothing silent
 | `reviewer-light` | Haiku / low | Green task reviews; scoped re-reviews of small Green/Amber fixes |
 | `reviewer-sonnet` | Sonnet / medium | Amber task reviews; scoped re-reviews of Red fix rounds; final review of Red-free workstreams |
 | `reviewer-red` | Opus / high | Red task reviews (security pass included); final review of any workstream touching Red |
+| `security-officer` | **Opus / high** | Product security owner: threat-model review of every spec, full and area security audits, pre-deploy GO/NO-GO, CVE and incident triage → `docs/security/` |
 | `researcher` | Sonnet / medium | Web research → `docs/research/` |
 | `gate-runner` | Haiku / low | Running the gate and regenerating schema/docs, with a terse summary |
 
