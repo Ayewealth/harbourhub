@@ -262,6 +262,42 @@ def test_listing_allows_zero_and_unlimited_available_quantity():
 
 
 @pytest.mark.django_db
+def test_unrelated_patch_is_allowed_on_listing_stranded_by_a_sale():
+    # A sale of 7 from stock 10 with a MoQ of 5 leaves 3: below the MoQ, above 0.
+    listing = ListingFactory(min_order_quantity=5, available_quantity=3)
+    client = _client(listing.user)
+
+    response = client.patch(
+        f"/listings/{listing.pk}/", {"title": "A new title"}, format="json"
+    )
+
+    assert response.status_code == 200, response.json()
+    listing.refresh_from_db()
+    assert listing.title == "A new title"
+    assert listing.available_quantity == 3
+
+
+@pytest.mark.django_db
+def test_stock_or_min_edits_on_stranded_listing_are_still_validated():
+    listing = ListingFactory(min_order_quantity=5, available_quantity=3)
+    client = _client(listing.user)
+
+    same_stock = client.patch(
+        f"/listings/{listing.pk}/", {"available_quantity": 3}, format="json"
+    )
+    same_min = client.patch(
+        f"/listings/{listing.pk}/", {"min_order_quantity": 5}, format="json"
+    )
+    fixed = client.patch(
+        f"/listings/{listing.pk}/", {"min_order_quantity": 3}, format="json"
+    )
+
+    assert same_stock.status_code == 400
+    assert same_min.status_code == 400
+    assert fixed.status_code == 200
+
+
+@pytest.mark.django_db
 def test_listing_create_rejects_available_below_min():
     seller = UserFactory(role=User.Role.SELLER)
     StoreFactory(user=seller)

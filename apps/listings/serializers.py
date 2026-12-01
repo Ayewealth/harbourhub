@@ -341,7 +341,10 @@ class ListingCreateUpdateSerializer(serializers.ModelSerializer):
             )
 
         # Cross-field stock rule, merged with the stored values so a PATCH of
-        # one field cannot strand a listing nobody can buy.
+        # one field cannot strand a listing nobody can buy. On an update it
+        # runs only when the request touches a stock field: a sale can leave a
+        # listing at 0 < available < MoQ, and that must not block an unrelated
+        # edit such as a new title.
         min_qty = attrs.get(
             "min_order_quantity",
             getattr(self.instance, "min_order_quantity", 1),
@@ -351,8 +354,12 @@ class ListingCreateUpdateSerializer(serializers.ModelSerializer):
             if "available_quantity" in attrs
             else getattr(self.instance, "available_quantity", None)
         )
+        touches_stock = self.instance is None or (
+            "min_order_quantity" in attrs or "available_quantity" in attrs
+        )
         if (
-            available is not None
+            touches_stock
+            and available is not None
             and min_qty is not None
             and 0 < available < min_qty
         ):
