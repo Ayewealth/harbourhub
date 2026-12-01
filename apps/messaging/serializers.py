@@ -132,7 +132,8 @@ class RequestQuoteInChatSerializer(serializers.Serializer):
     """
     purchase_type = serializers.ChoiceField(
         choices=[('buy', 'Buy'), ('rent', 'Rent')])
-    quantity = serializers.IntegerField(min_value=1, default=1)
+    quantity = serializers.IntegerField(
+        min_value=1, max_value=1_000_000, default=1)
     duration_days = serializers.IntegerField(required=False, allow_null=True)
     preferred_delivery_date = serializers.DateField(required=False)
     delivery_location = serializers.CharField(
@@ -144,8 +145,16 @@ class RequestQuoteInChatSerializer(serializers.Serializer):
         if listing is not None:
             from apps.listings.inventory import validate_quantity
 
-            validate_quantity(
+            quantity = validate_quantity(
                 listing, attrs.get("quantity", 1), attrs.get("purchase_type")
+            )
+            from apps.listings.inventory import guard_line_amount
+
+            guard_line_amount(
+                listing,
+                quantity,
+                attrs.get("purchase_type"),
+                attrs.get("duration_days"),
             )
         return attrs
 

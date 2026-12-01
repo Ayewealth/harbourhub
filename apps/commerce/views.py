@@ -330,6 +330,9 @@ class QuoteRequestListCreateView(generics.ListCreateAPIView):
         else:
             standard_price = money(base_price * quantity)
 
+        from apps.listings.inventory import guard_amount
+
+        guard_amount(standard_price)
         quote = serializer.save(buyer=self.request.user, standard_price=standard_price)
         notify_quote_received(quote)
         track_quote_requested(self.request.user, quote)
@@ -1293,6 +1296,9 @@ class CartItemDetailView(APIView):
         if duration_days is not None:
             item.duration_days = duration_days
 
+        from apps.listings.inventory import guard_amount
+
+        guard_amount(item.subtotal)
         item.save()
         return Response(
             CartItemSerializer(item, context={'request': request}).data
@@ -1399,12 +1405,13 @@ class CheckoutView(APIView):
         priced = []
         grand_total = Decimal("0.00")
         for item in cart_items:
-            from apps.listings.inventory import validate_quantity
+            from apps.listings.inventory import guard_amount, validate_quantity
 
             validate_quantity(item.listing, item.quantity, item.purchase_type)
 
             currency = (item.listing.currency or "NGN").upper()
             try:
+                guard_amount(item.subtotal)
                 subtotal = convert_to_ngn(item.subtotal, currency)
                 unit_price_ngn = convert_to_ngn(item.unit_price, currency)
             except CurrencyRateUnavailable as exc:
@@ -1423,6 +1430,7 @@ class CheckoutView(APIView):
             delivery_fee = calculate_delivery_fee(item, subtotal)
             total = subtotal + delivery_fee
             grand_total += total
+            guard_amount(subtotal, total, grand_total)
             priced.append(
                 (
                     item, subtotal, delivery_fee, total, unit_price_ngn,

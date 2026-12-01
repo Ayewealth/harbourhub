@@ -340,6 +340,29 @@ class ListingCreateUpdateSerializer(serializers.ModelSerializer):
                 {"status": [APPROVAL_REQUIRED_ERROR]}
             )
 
+        # Cross-field stock rule, merged with the stored values so a PATCH of
+        # one field cannot strand a listing nobody can buy.
+        min_qty = attrs.get(
+            "min_order_quantity",
+            getattr(self.instance, "min_order_quantity", 1),
+        )
+        available = (
+            attrs["available_quantity"]
+            if "available_quantity" in attrs
+            else getattr(self.instance, "available_quantity", None)
+        )
+        if (
+            available is not None
+            and min_qty is not None
+            and 0 < available < min_qty
+        ):
+            raise serializers.ValidationError({
+                "available_quantity": [
+                    "Available quantity must be at least the minimum "
+                    f"order quantity ({min_qty})."
+                ]
+            })
+
         if attrs.get("listing_type") == Listing.Type.SERVICE and not attrs.get(
             "service_area"
         ):
@@ -446,11 +469,13 @@ class MyListingSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
     images_count = serializers.SerializerMethodField()
     documents_count = serializers.SerializerMethodField()
     currency_symbol = serializers.SerializerMethodField()
+    in_stock = serializers.SerializerMethodField()
 
     class Meta:
         model = Listing
         fields = (
             "id", "title", "category_name", "listing_type", "price", "currency", "currency_symbol",
+            "min_order_quantity", "available_quantity", "in_stock",
             "location", "status", "featured", "views_count", "inquiries_count",
             "primary_image", "images_count", "documents_count",
             "created_at", "updated_at", "published_at", "expires_at"
@@ -478,6 +503,11 @@ class MyListingSerializer(CurrencyConverterMixin, serializers.ModelSerializer):
     @extend_schema_field(serializers.CharField())
     def get_currency_symbol(self, obj):
         return CURRENCY_SYMBOLS.get(obj.currency, obj.currency)
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_in_stock(self, obj):
+        # NULL means unlimited stock.
+        return obj.available_quantity is None or obj.available_quantity > 0
 
 class PublicRecentSaleSerializer(serializers.Serializer):
     """Minimal order info for public hero page."""

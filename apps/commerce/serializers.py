@@ -14,7 +14,7 @@ from apps.core.currency import (
     get_preferred_currency,
 )
 from apps.financials.services import money
-from apps.listings.inventory import validate_quantity
+from apps.listings.inventory import MAX_QUANTITY, guard_line_amount, validate_quantity
 from apps.listings.models import Listing
 
 from .models import Cart, CartItem, Order, OrderItem, OrderActivity, Payment, QuoteRequest
@@ -44,6 +44,9 @@ class QuoteRequestCreateSerializer(serializers.ModelSerializer):
             "delivery_detail",
             "notes",
         )
+        extra_kwargs = {
+            "quantity": {"min_value": 1, "max_value": MAX_QUANTITY},
+        }
 
     def validate_listing(self, value):
         if value.status != Listing.Status.PUBLISHED:
@@ -51,12 +54,16 @@ class QuoteRequestCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        from apps.listings.inventory import validate_quantity
-
-        validate_quantity(
+        quantity = validate_quantity(
             attrs["listing"],
             attrs.get("quantity", 1),
             attrs.get("purchase_type"),
+        )
+        guard_line_amount(
+            attrs["listing"],
+            quantity,
+            attrs.get("purchase_type"),
+            attrs.get("duration_days"),
         )
         return attrs
 
@@ -106,6 +113,9 @@ class QuoteRequestSerializer(CurrencyConverterMixin, serializers.ModelSerializer
             "updated_at",
         )
         read_only_fields = ("buyer", "status", "created_at", "updated_at", "total_quote_price", "standard_price")
+        extra_kwargs = {
+            "quantity": {"min_value": 1, "max_value": MAX_QUANTITY},
+        }
 
     @extend_schema_field(inline_serializer(name='QuoteDeliveryDetail', fields={'id': serializers.IntegerField(), 'contact_person': serializers.CharField(), 'address': serializers.CharField(), 'city': serializers.CharField(), 'state': serializers.CharField(), 'country': serializers.CharField(), 'phone': serializers.CharField()}))
     def get_delivery_detail_data(self, obj):
@@ -170,7 +180,11 @@ class QuoteRequestSerializer(CurrencyConverterMixin, serializers.ModelSerializer
         purchase_type = attrs.get(
             "purchase_type", getattr(instance, "purchase_type", None)
         )
-        validate_quantity(listing, quantity, purchase_type)
+        quantity = validate_quantity(listing, quantity, purchase_type)
+        duration_days = attrs.get(
+            "duration_days", getattr(instance, "duration_days", None)
+        ) or 1
+        guard_line_amount(listing, quantity, purchase_type, duration_days)
         return attrs
 
     def update(self, instance, validated_data):
@@ -586,6 +600,9 @@ class CartItemCreateSerializer(serializers.ModelSerializer):
             'listing', 'purchase_type',
             'quantity', 'duration_days', 'delivery_detail',
         )
+        extra_kwargs = {
+            'quantity': {'min_value': 1, 'max_value': MAX_QUANTITY},
+        }
 
     def validate_listing(self, value):
         from apps.listings.models import Listing
@@ -598,7 +615,12 @@ class CartItemCreateSerializer(serializers.ModelSerializer):
         listing = attrs['listing']
         purchase_type = attrs.get('purchase_type', CartItem.PurchaseType.BUY)
 
-        validate_quantity(listing, attrs.get('quantity', 1), purchase_type)
+        quantity = validate_quantity(
+            listing, attrs.get('quantity', 1), purchase_type
+        )
+        guard_line_amount(
+            listing, quantity, purchase_type, attrs.get('duration_days')
+        )
 
         # Validate duration for rent/lease
         if purchase_type in [

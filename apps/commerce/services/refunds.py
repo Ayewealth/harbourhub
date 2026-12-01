@@ -14,6 +14,17 @@ from ..paystack import initiate_refund
 logger = logging.getLogger(__name__)
 
 
+SHIPPED_STATUSES = frozenset({
+    Order.Status.ITEM_DISPATCHED,
+    Order.Status.IN_TRANSIT,
+    Order.Status.DELIVERED,
+    Order.Status.ACTIVE_HIRE,
+    Order.Status.HIRE_ENDED,
+    Order.Status.ITEM_RETURNED,
+    Order.Status.FULFILLED,
+})
+
+
 class RefundError(ValueError):
     pass
 
@@ -90,6 +101,9 @@ def finalize_refund(refund: Refund, payload: dict | None = None):
             if not full_refund:
                 continue
 
+            # Goods that already left the warehouse are not back on the shelf;
+            # the seller restocks those manually once they are returned.
+            shipped = order.status in SHIPPED_STATUSES
             order.status = Order.Status.CANCELLED
             order.cancelled_at = timezone.now()
             order.cancellation_reason = refund.reason
@@ -99,9 +113,10 @@ def finalize_refund(refund: Refund, payload: dict | None = None):
                 ]
             )
 
-            from apps.listings.inventory import restore_order_stock
+            if not shipped:
+                from apps.listings.inventory import restore_order_stock
 
-            restore_order_stock(order)
+                restore_order_stock(order)
 
             dispute = (
                 Dispute.objects.select_for_update()

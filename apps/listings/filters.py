@@ -20,6 +20,7 @@ class ListingFilter(filters.FilterSet):
         field_name="min_order_quantity", lookup_expr="lte"
     )
     in_stock = filters.BooleanFilter(method="filter_in_stock")
+    out_of_stock = filters.BooleanFilter(method="filter_out_of_stock")
 
     # Year
     year_min = filters.NumberFilter(field_name="year", lookup_expr="gte")
@@ -150,6 +151,12 @@ class ListingFilter(filters.FilterSet):
         if value:
             return queryset.filter(store__is_verified=True)
         return queryset
+
+    def filter_out_of_stock(self, queryset, name, value):
+        # Alias for the inverse of in_stock.
+        if value is None:
+            return queryset
+        return self.filter_in_stock(queryset, "in_stock", not value)
 
     def filter_in_stock(self, queryset, name, value):
         if value is None:

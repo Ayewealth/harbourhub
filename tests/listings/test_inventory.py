@@ -5,7 +5,6 @@ import pytest
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
-from rest_framework import serializers
 
 from apps.commerce.models import (
     CartItem, CheckoutSession, Order, Payment, Refund,
@@ -20,7 +19,7 @@ from apps.commerce.tasks import reconcile_pending_payments_task
 from apps.commerce.webhooks import PaystackWebhookView
 from apps.listings.filters import ListingFilter
 from apps.listings.inventory import (
-    InsufficientStock, decrement_stock, restore_order_stock, restore_stock, validate_quantity,
+    InsufficientStock, InventoryError, decrement_stock, restore_order_stock, restore_stock, validate_quantity,
 )
 from apps.listings.models import Listing
 from apps.notifications.models import Notification
@@ -38,20 +37,20 @@ capture_on_commit_callbacks = TestCase.captureOnCommitCallbacks
 def test_validate_quantity_rejects_below_min():
     listing = ListingFactory(min_order_quantity=2, available_quantity=10)
 
-    with pytest.raises(serializers.ValidationError) as exc:
+    with pytest.raises(InventoryError) as exc:
         validate_quantity(listing, 1, CartItem.PurchaseType.BUY)
 
-    assert "below_min_order_quantity" in str(exc.value)
+    assert exc.value.detail["code"] == "below_min_order_quantity"
 
 
 @pytest.mark.django_db
 def test_validate_quantity_rejects_out_of_stock():
     listing = ListingFactory(min_order_quantity=1, available_quantity=0)
 
-    with pytest.raises(serializers.ValidationError) as exc:
+    with pytest.raises(InventoryError) as exc:
         validate_quantity(listing, 1, CartItem.PurchaseType.BUY)
 
-    assert "insufficient_stock" in str(exc.value)
+    assert exc.value.detail["code"] == "out_of_stock"
 
 
 @pytest.mark.django_db
@@ -301,8 +300,9 @@ def test_quote_create_rejects_below_min_order_quantity():
         "quantity": 2,
     })
 
-    assert not serializer.is_valid()
-    assert "below_min_order_quantity" in str(serializer.errors)
+    with pytest.raises(InventoryError) as exc:
+        serializer.is_valid()
+    assert exc.value.detail["code"] == "below_min_order_quantity"
 
 
 @pytest.mark.django_db
@@ -315,8 +315,9 @@ def test_cart_create_rejects_insufficient_stock():
         "quantity": 2,
     })
 
-    assert not serializer.is_valid()
-    assert "insufficient_stock" in str(serializer.errors)
+    with pytest.raises(InventoryError) as exc:
+        serializer.is_valid()
+    assert exc.value.detail["code"] == "exceeds_available_quantity"
 
 
 def _late_failure_payment():
